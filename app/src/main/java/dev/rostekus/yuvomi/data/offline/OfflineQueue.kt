@@ -50,6 +50,7 @@ data class PendingOp(
     val title: String? = null,
     val description: String? = null,
     val dueDate: String? = null,
+    val dueTime: String? = null,
     val priority: String? = null,
     val assignedTo: Int? = null
 )
@@ -139,8 +140,8 @@ class OfflineQueue(
         scheduleFlush()
     }
 
-    fun enqueueTaskCreate(title: String, description: String?, dueDate: String?, priority: String?, category: String?, assignedTo: Int?) {
-        add({ PendingOp(UUID.randomUUID().toString(), OpType.TASK_CREATE, it, now(), title = title, description = description, dueDate = dueDate, priority = priority, category = category, assignedTo = assignedTo) })
+    fun enqueueTaskCreate(title: String, description: String?, dueDate: String?, dueTime: String?, priority: String?, category: String?, assignedTo: Int?) {
+        add({ PendingOp(UUID.randomUUID().toString(), OpType.TASK_CREATE, it, now(), title = title, description = description, dueDate = dueDate, dueTime = dueTime, priority = priority, category = category, assignedTo = assignedTo) })
         scheduleFlush()
     }
 
@@ -182,7 +183,7 @@ class OfflineQueue(
             OpType.TASK_DELETE -> result = result.filter { it.id != op.taskId }
             OpType.TASK_CREATE -> result = result + TaskListItemDto(
                 id = -op.seq, title = op.title.orEmpty(), description = op.description, priority = op.priority ?: "none",
-                category = op.category ?: "misc", status = "open", dueDate = op.dueDate, assignedTo = op.assignedTo
+                category = op.category ?: "misc", status = "open", dueDate = op.dueDate, dueTime = op.dueTime, assignedTo = op.assignedTo
             )
         }
         // The visible filter (Open / Done) decides which tasks belong on screen.
@@ -223,7 +224,7 @@ class OfflineQueue(
                 }
                 OpType.SHOP_DELETE -> classify(api.deleteShoppingItem(op.itemId ?: return Outcome.DROP), okOn404 = true)
                 OpType.TASK_STATUS -> { api.updateTaskStatus(op.taskId ?: return Outcome.DROP, TaskStatusRequestDto(op.status ?: return Outcome.DROP)); Outcome.DONE }
-                OpType.TASK_CREATE -> classify(api.createTask(TaskCreateRequestDto(op.title.orEmpty(), op.description, op.dueDate, op.priority, op.category, op.assignedTo)))
+                OpType.TASK_CREATE -> classify(api.createTask(TaskCreateRequestDto(op.title.orEmpty(), op.description, op.dueDate, op.dueTime, op.priority, op.category, op.assignedTo)))
                 OpType.TASK_DELETE -> classify(api.deleteTask(op.taskId ?: return Outcome.DROP), okOn404 = true)
                 else -> Outcome.DROP
             }

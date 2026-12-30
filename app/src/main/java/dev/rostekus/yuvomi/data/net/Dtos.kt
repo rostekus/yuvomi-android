@@ -218,6 +218,7 @@ data class TaskCreateRequestDto(
     val title: String,
     val description: String? = null,
     @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("due_time") val dueTime: String? = null,
     val priority: String? = null,
     val category: String? = null,
     @SerialName("assigned_to") val assignedTo: Int? = null

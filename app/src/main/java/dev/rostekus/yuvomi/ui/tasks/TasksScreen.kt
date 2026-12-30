@@ -280,18 +280,19 @@ fun TasksScreen(
             confirmLabel = "Create",
             options = options,
             onDismiss = { showCreateDialog = false },
-            onConfirm = { title, desc, due, priority, category, assignedTo, recurrenceRule ->
+            onConfirm = { title, desc, due, dueTime, priority, category, assignedTo, recurrenceRule ->
                 showCreateDialog = false
                 scope.launch {
                     (if (recurrenceRule != null) taskRepository.createRecurringTask(
-                        title, desc, due, priority, category, assignedTo, recurrenceRule, fromCompletion = false
+                        title, desc, due, priority, category, assignedTo, recurrenceRule, fromCompletion = false, dueTime = dueTime
                     ) else taskRepository.createTask(
                         title = title,
                         description = desc,
                         dueDate = due,
                         priority = priority,
                         category = category,
-                        assignedTo = assignedTo
+                        assignedTo = assignedTo,
+                        dueTime = dueTime
                     )).onSuccess {
                         refresh()
                     }.onFailure { err ->

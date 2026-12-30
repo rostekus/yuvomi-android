@@ -273,20 +273,22 @@ fun TaskDetailScreen(
             initialTitle = currentTask.title,
             initialDescription = currentTask.description.orEmpty(),
             initialDueDate = currentTask.dueDate.orEmpty(),
+            initialDueTime = currentTask.dueTime.orEmpty(),
             initialPriority = currentTask.priority,
             initialCategory = currentTask.category,
             initialAssignedTo = currentTask.assignedTo,
             initialRecurrenceRule = currentTask.recurrenceRule,
             onDismiss = { showEditDialog = false },
-            onConfirm = { title, desc, due, priority, category, assignedTo, recurrenceRule ->
+            onConfirm = { title, desc, due, dueTime, priority, category, assignedTo, recurrenceRule ->
                 showEditDialog = false
                 scope.launch {
-                    (if (recurrenceRule != currentTask.recurrenceRule) taskRepository.updateTaskRecurrence(currentTask, recurrenceRule)
-                    else taskRepository.updateTaskDiff(
+                    // One request for every changed field (earlier, changing the repeat rule dropped the other edits).
+                    (taskRepository.updateTaskDiff(
                         original = currentTask,
                         title = title,
                         description = desc,
                         dueDate = due,
+                        dueTime = dueTime,
                         priority = priority,
                         category = category,
                         assignedTo = assignedTo,

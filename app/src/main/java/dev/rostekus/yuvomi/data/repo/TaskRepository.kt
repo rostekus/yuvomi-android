@@ -135,7 +135,8 @@ class TaskRepository(
         dueDate: String?,
         priority: String,
         category: String?,
-        assignedTo: Int?
+        assignedTo: Int?,
+        dueTime: String? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val response = apiClient.requireApi().createTask(
@@ -143,6 +144,7 @@ class TaskRepository(
                     title = title.trim(),
                     description = description?.trim()?.takeIf { it.isNotEmpty() },
                     dueDate = dueDate?.trim()?.takeIf { it.isNotEmpty() },
+                    dueTime = dueTime?.trim()?.takeIf { it.isNotEmpty() && !dueDate.isNullOrBlank() },
                     priority = priority.takeIf { it.isNotBlank() },
                     category = category?.takeIf { it.isNotBlank() },
                     assignedTo = assignedTo
@@ -154,7 +156,7 @@ class TaskRepository(
         } catch (t: Throwable) {
             val mapped = ErrorMapper.fromThrowable(t)
             if (mapped is AppError.Offline && q != null) {
-                q!!.enqueueTaskCreate(title.trim(), description?.trim()?.takeIf { it.isNotEmpty() }, dueDate?.trim()?.takeIf { it.isNotEmpty() }, priority.takeIf { it.isNotBlank() }, category?.takeIf { it.isNotBlank() }, assignedTo)
+                q!!.enqueueTaskCreate(title.trim(), description?.trim()?.takeIf { it.isNotEmpty() }, dueDate?.trim()?.takeIf { it.isNotEmpty() }, dueTime?.trim()?.takeIf { it.isNotEmpty() && !dueDate.isNullOrBlank() }, priority.takeIf { it.isNotBlank() }, category?.takeIf { it.isNotBlank() }, assignedTo)
                 Result.success(Unit)
             } else Result.failure(mapped)
         }
@@ -168,7 +170,8 @@ class TaskRepository(
         priority: String,
         category: String,
         assignedTo: Int?,
-        recurrenceRule: String? = original.recurrenceRule?.takeIf { original.isRecurring == 1 }
+        recurrenceRule: String? = original.recurrenceRule?.takeIf { original.isRecurring == 1 },
+        dueTime: String? = original.dueTime
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val trimmedTitle = title.trim()
         val normalizedDesc = description?.trim()?.takeIf { it.isNotEmpty() }
@@ -181,6 +184,10 @@ class TaskRepository(
             }
             if (normalizedDue != original.dueDate) {
                 if (normalizedDue == null) put("due_date", JsonNull) else put("due_date", normalizedDue)
+            }
+            val normalizedTime = dueTime?.trim()?.takeIf { it.isNotEmpty() && normalizedDue != null }
+            if (normalizedTime != original.dueTime?.take(5)) {
+                if (normalizedTime == null) put("due_time", JsonNull) else put("due_time", normalizedTime)
             }
             if (priority != original.priority) put("priority", priority)
             if (category != original.category) put("category", category)
@@ -257,13 +264,14 @@ class TaskRepository(
 
     suspend fun createRecurringTask(
         title: String, description: String?, dueDate: String?, priority: String, category: String?, assignedTo: Int?,
-        recurrenceRule: String, fromCompletion: Boolean
+        recurrenceRule: String, fromCompletion: Boolean, dueTime: String? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val body = buildJsonObject {
                 put("title", title.trim())
                 if (!description.isNullOrBlank()) put("description", description.trim())
                 if (!dueDate.isNullOrBlank()) put("due_date", dueDate.trim())
+                if (!dueDate.isNullOrBlank() && !dueTime.isNullOrBlank()) put("due_time", dueTime.trim())
                 put("priority", priority)
                 if (!category.isNullOrBlank()) put("category", category)
                 if (assignedTo != null) put("assigned_to", assignedTo)
