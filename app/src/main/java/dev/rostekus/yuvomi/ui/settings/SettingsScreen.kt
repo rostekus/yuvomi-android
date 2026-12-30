@@ -116,6 +116,25 @@ fun SettingsScreen(
                 }
             )
 
+            var changesEnabled by remember { mutableStateOf(context.getSharedPreferences("preferences", 0).getBoolean("change_notifications_enabled", true)) }
+            ListItem(
+                headlineContent = { Text("Family changes") },
+                supportingContent = { Text("Notify about new or changed tasks, lists, notes and events (checked about every 15 minutes)") },
+                trailingContent = {
+                    Switch(
+                        checked = changesEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            changesEnabled = enabled
+                            context.getSharedPreferences("preferences", 0).edit().putBoolean("change_notifications_enabled", enabled).apply()
+                            if (enabled) dev.rostekus.yuvomi.notify.scheduleChangeWatch(context)
+                        }
+                    )
+                }
+            )
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
             CustomHeadersEditor(

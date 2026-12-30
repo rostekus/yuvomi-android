@@ -78,14 +78,14 @@ fun MealsScreen(repository: FamilyRepository, onRecipes: () -> Unit) {
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (offline) OfflineBanner(updated)
-            Text("Week of $week", Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = Color(0xFFC2410C))
+            Text("Week of $week", Modifier.padding(horizontal = 20.dp, vertical = 10.dp), color = dev.rostekus.yuvomi.ui.theme.LocalAccents.current.meals, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
             if (!offline && shoppingLists.isNotEmpty()) TextButton(onClick = { sendWeek = true; sendTargetMeal = null }) { Text("Send week to shopping") }
             if (meals.isEmpty()) FamilyEmpty("A week of possibilities. Add a meal plan.")
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(meals.sortedWith(compareBy(MealDto::date, MealDto::mealType)), key = { it.id }) { meal ->
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("${meal.date} · ${meal.mealType.replaceFirstChar { it.uppercase() }}", color = Color(0xFFC2410C))
+                            Text("${meal.date} · ${meal.mealType.replaceFirstChar { it.uppercase() }}", color = dev.rostekus.yuvomi.ui.theme.LocalAccents.current.meals)
                             Text(meal.title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
                             meal.cookName?.let { Text("Cook: $it") }
                             meal.ingredients.forEach { ingredient -> Text("• ${ingredient.quantity.orEmpty()} ${ingredient.name}".trim()) }

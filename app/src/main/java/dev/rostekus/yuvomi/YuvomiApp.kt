@@ -13,6 +13,8 @@ import dev.rostekus.yuvomi.data.store.SettingsStore
 import java.io.File
 import dev.rostekus.yuvomi.notify.scheduleReminderSync
 import dev.rostekus.yuvomi.notify.clearReminderWork
+import dev.rostekus.yuvomi.notify.clearChangeWatch
+import dev.rostekus.yuvomi.notify.scheduleChangeWatch
 
 class YuvomiApp : Application() {
     lateinit var settingsStore: SettingsStore
@@ -46,6 +48,7 @@ class YuvomiApp : Application() {
             onUnauthorized = {
                 authRepoRef.handleUnauthorized()
                 clearReminderWork(this)
+                clearChangeWatch(this)
             }
         )
         authRepoRef = AuthRepository(apiClient, settingsStore, secretStore, jsonCache)
@@ -54,5 +57,6 @@ class YuvomiApp : Application() {
         taskRepository = TaskRepository(apiClient, jsonCache)
         familyRepository = FamilyRepository(apiClient, jsonCache)
         scheduleReminderSync(this)
+        scheduleChangeWatch(this)
     }
 }

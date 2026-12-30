@@ -46,6 +46,11 @@ import dev.rostekus.yuvomi.ui.notes.NotesScreen
 import dev.rostekus.yuvomi.ui.nav.MoreScreen
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        dev.rostekus.yuvomi.notify.refreshChangeSnapshotSilently(applicationContext)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -216,7 +221,7 @@ private fun YuvomiRoot(app: YuvomiApp) {
                         }
                     },
                     onLoginSuccess = {
-                        navController.navigate(Routes.SHOPPING) {
+                        navController.navigate(Routes.HOME) {
                             popUpTo(0) { inclusive = true }
                         }
                     }

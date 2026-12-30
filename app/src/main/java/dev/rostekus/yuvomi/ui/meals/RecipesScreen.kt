@@ -71,7 +71,7 @@ fun RecipesScreen(repository: FamilyRepository) {
                 items(recipes, key = { it.id }) { recipe ->
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(recipe.title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = Color(0xFFC2410C))
+                            Text(recipe.title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = dev.rostekus.yuvomi.ui.theme.LocalAccents.current.meals)
                             recipe.servings?.let { Text("$it servings") }
                             recipe.ingredients.forEach { Text("• ${it.quantity.orEmpty()} ${it.name}".trim()) }
                             recipe.preparation?.takeIf(String::isNotBlank)?.let { Text(it, maxLines = 4) }

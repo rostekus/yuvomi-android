@@ -31,6 +31,16 @@ import dev.rostekus.yuvomi.data.repo.FamilyRepository
 import dev.rostekus.yuvomi.ui.common.FamilyCard
 import dev.rostekus.yuvomi.ui.common.OfflineBanner
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.ShoppingCart
+import dev.rostekus.yuvomi.ui.theme.accents
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,7 +61,7 @@ fun HomeScreen(repository: FamilyRepository, onCalendar: () -> Unit, onTasks: ()
         refresh()
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Good day", style = MaterialTheme.typography.headlineSmall) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(when (java.time.LocalTime.now().hour) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }, style = MaterialTheme.typography.headlineSmall) }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (offline) OfflineBanner(updated)
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.fillMaxSize()) {
@@ -63,34 +73,35 @@ fun HomeScreen(repository: FamilyRepository, onCalendar: () -> Unit, onTasks: ()
                 } else {
                     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         item {
-                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE7DDFD)), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text(LocalDate.now().dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }, color = Color(0xFF5B2FD4))
-                                    Text(LocalDate.now().month.name.lowercase().replaceFirstChar { it.uppercase() } + " ${LocalDate.now().dayOfMonth}", style = MaterialTheme.typography.headlineMedium)
-                                    Text("A little overview of your household", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val heroBrush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))
+                            Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(heroBrush)) {
+                                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, androidx.compose.ui.platform.LocalLocale.current.platformLocale).uppercase(), style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f))
+                                    Text(LocalDate.now().month.getDisplayName(java.time.format.TextStyle.FULL, androidx.compose.ui.platform.LocalLocale.current.platformLocale) + " ${LocalDate.now().dayOfMonth}", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                                    Text("${data.upcomingEvents.size} events  ·  ${data.openTaskCount} open tasks  ·  ${data.shoppingOpenCount} to buy", color = Color.White.copy(alpha = 0.9f))
                                 }
                             }
                         }
-                        item { FamilyCard("Today · Calendar", Color(0xFF00668F)) {
+                        item { FamilyCard("Today", MaterialTheme.accents.calendar, Icons.Default.CalendarMonth) {
                             if (data.upcomingEvents.isEmpty()) Text("Nothing coming up today", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             data.upcomingEvents.take(4).forEach { Text("•  ${it.title}  ${it.startDateTime.substringAfter('T', "").take(5)}") }
                             androidx.compose.material3.TextButton(onClick = onCalendar) { Text("Open calendar  ›") }
                         } }
-                        item { FamilyCard("Tasks", Color(0xFF157F3D)) {
+                        item { FamilyCard("Tasks", MaterialTheme.accents.tasks, Icons.Default.CheckCircle) {
                             Text("${data.openTaskCount} open  ·  ${data.overdueTaskCount} overdue")
                             data.urgentTasks.take(3).forEach { Text("•  ${it.title}") }
                             androidx.compose.material3.TextButton(onClick = onTasks) { Text("View tasks") }
                         } }
-                        item { FamilyCard("Meals today", Color(0xFFC2410C)) {
+                        item { FamilyCard("Meals today", MaterialTheme.accents.meals, Icons.Default.Restaurant) {
                             if (data.todayMeals.isEmpty()) Text("No meals planned", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             data.todayMeals.forEach { Text("${it.mealType.replaceFirstChar { c -> c.uppercase() }}  ·  ${it.title}") }
                             androidx.compose.material3.TextButton(onClick = onMeals) { Text("Meal plan") }
                         } }
-                        item { FamilyCard("Shopping", Color(0xFFC2410C)) {
+                        item { FamilyCard("Shopping", MaterialTheme.accents.shopping, Icons.Default.ShoppingCart) {
                             Text("${data.shoppingOpenCount} items to pick up")
                             androidx.compose.material3.TextButton(onClick = onShopping) { Text("Open shopping") }
                         } }
-                        if (data.pinnedNotes.isNotEmpty()) item { FamilyCard("Pinned notes", Color(0xFF42587E)) {
+                        if (data.pinnedNotes.isNotEmpty()) item { FamilyCard("Pinned notes", MaterialTheme.accents.notes, Icons.Default.PushPin) {
                             data.pinnedNotes.take(3).forEach { note -> Text("${note.title?.takeIf(String::isNotBlank) ?: note.content.lineSequence().firstOrNull().orEmpty()}") }
                             androidx.compose.material3.TextButton(onClick = onNotes) { Text("View notes") }
                         } }

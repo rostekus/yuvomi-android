@@ -83,7 +83,7 @@ fun NotesScreen(repository: FamilyRepository) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row {
                                 Text(note.title?.takeIf(String::isNotBlank) ?: "Note", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                if (note.pinned == 1) Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = Color(0xFF6C3AED))
+                                if (note.pinned == 1) Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = androidx.compose.material3.MaterialTheme.colorScheme.primary)
                             }
                             note.content.lineSequence().take(10).forEachIndexed { index, line ->
                                 val match = Regex("^([ \\t]*[-*+]\\s+\\[)([ xX])(\\]\\s+.*)$").matchEntire(line)
