@@ -66,11 +66,9 @@ fun TasksScreen(
     var mineOnly by remember { mutableStateOf(false) }
     var showDone by remember { mutableStateOf(false) }
 
-    var tasks by remember { mutableStateOf<List<TaskListItemDto>>(emptyList()) }
     var options by remember { mutableStateOf<TaskOptionsResponseDto?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isOffline by remember { mutableStateOf(false) }
-    var updatedAt by remember { mutableStateOf<Long?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<TaskListItemDto?>(null) }
     val launchAction by dev.rostekus.yuvomi.LaunchAction.pending.collectAsState()
@@ -84,34 +82,30 @@ fun TasksScreen(
     val assignedToFilter = if (mineOnly) settings.userId else null
     val statusFilter = if (showDone) listOf("done") else listOf("open", "in_progress")
 
-    fun refresh() {
+    // The list always comes from the local database; syncing only refreshes that database.
+    val tasks by remember(assignedToFilter, statusFilter) { taskRepository.observeTasks(assignedToFilter, statusFilter) }
+        .collectAsState(initial = emptyList())
+    val updatedAt by remember { taskRepository.tasksSyncedAt() }.collectAsState(initial = null)
+
+    fun refresh(force: Boolean = true) {
         scope.launch {
             isRefreshing = true
-            taskRepository.refreshOptions().onSuccess { options = it.data }
-            taskRepository.refreshTasks(assignedToFilter, statusFilter)
-                .onSuccess { res ->
-                    tasks = res.data
-                    isOffline = res.isOffline
-                    updatedAt = res.updatedAtEpochMs
-                }
+            if (force) taskRepository.refreshOptions().onSuccess { options = it.data }
+            taskRepository.syncTasks(force)
+                .onSuccess { isOffline = false }
                 .onFailure { err ->
-                    snackbarHostState.showSnackbar(err.message ?: "Failed to load tasks")
+                    if (err is dev.rostekus.yuvomi.data.net.AppError.Offline) isOffline = true
+                    else snackbarHostState.showSnackbar(err.message ?: "Failed to load tasks")
                 }
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(assignedToFilter, statusFilter) {
-        taskRepository.getCachedOptions()?.let { options = it.data }
-        taskRepository.getCachedTasks(assignedToFilter, statusFilter)?.let { cached ->
-            tasks = cached.data
-            updatedAt = cached.updatedAtEpochMs
-        }
-        refresh()
-    }
+    LaunchedEffect(Unit) { taskRepository.getCachedOptions()?.let { options = it.data } }
 
-    LifecycleResumeEffect(assignedToFilter, statusFilter) {
-        refresh()
+    // Opening the screen only hits the server if the local copy is older than ~30 seconds.
+    LifecycleResumeEffect(Unit) {
+        refresh(force = false)
         onPauseOrDispose { }
     }
 
@@ -165,7 +159,7 @@ fun TasksScreen(
 
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
-                onRefresh = { refresh() },
+                onRefresh = { refresh(force = true) },
                 modifier = Modifier.fillMaxSize()
             ) {
                 if (tasks.isEmpty() && !isRefreshing) {

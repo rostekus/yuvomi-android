@@ -222,6 +222,7 @@ private fun YuvomiRoot(app: YuvomiApp) {
             composable(Routes.NOTES) { NotesScreen(app.familyRepository) }
             composable(Routes.SEARCH) {
                 dev.rostekus.yuvomi.ui.search.SearchScreen(
+                    localSearch = app.localSearch,
                     taskRepository = app.taskRepository,
                     shoppingRepository = app.shoppingRepository,
                     familyRepository = app.familyRepository,

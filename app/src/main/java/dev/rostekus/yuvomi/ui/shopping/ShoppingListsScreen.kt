@@ -29,6 +29,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,39 +52,29 @@ fun ShoppingListsScreen(
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var lists by remember { mutableStateOf<List<ShoppingListSummaryDto>>(emptyList()) }
+    val lists by remember { shoppingRepository.observeLists() }.collectAsState(initial = emptyList())
+    val updatedAt by remember { shoppingRepository.listsSyncedAt() }.collectAsState(initial = null)
     var isRefreshing by remember { mutableStateOf(false) }
     var isOffline by remember { mutableStateOf(false) }
-    var updatedAt by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf<ShoppingListSummaryDto?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var listName by remember { mutableStateOf("") }
 
-    fun refresh() {
+    fun refresh(force: Boolean = true) {
         scope.launch {
             isRefreshing = true
-            shoppingRepository.refreshLists()
-                .onSuccess { res ->
-                    lists = res.data
-                    isOffline = res.isOffline
-                    updatedAt = res.updatedAtEpochMs
-                }
+            shoppingRepository.syncLists(force)
+                .onSuccess { isOffline = false }
                 .onFailure { err ->
-                    snackbarHostState.showSnackbar(err.message ?: "Failed to load lists")
+                    if (err is dev.rostekus.yuvomi.data.net.AppError.Offline) isOffline = true
+                    else snackbarHostState.showSnackbar(err.message ?: "Failed to load lists")
                 }
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        shoppingRepository.getCachedLists()?.let { cached ->
-            lists = cached.data
-            updatedAt = cached.updatedAtEpochMs
-        }
-    }
-
     LifecycleResumeEffect(Unit) {
-        refresh()
+        refresh(force = false)
         onPauseOrDispose { }
     }
 

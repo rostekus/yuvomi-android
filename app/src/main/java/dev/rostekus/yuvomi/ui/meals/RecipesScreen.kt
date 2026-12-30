@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,24 +44,21 @@ import kotlinx.serialization.json.put
 fun RecipesScreen(repository: FamilyRepository) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var recipes by remember { mutableStateOf<List<RecipeDto>>(emptyList()) }
+    val recipes by remember { repository.observeRecipes() }.collectAsState(initial = emptyList())
     var offline by remember { mutableStateOf(false) }
-    var updated by remember { mutableStateOf<Long?>(null) }
+    val updated by remember { repository.recipesSyncedAt() }.collectAsState(initial = null)
     var editor by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var ingredients by remember { mutableStateOf("") }
     var preparation by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<RecipeDto?>(null) }
     var shoppingLists by remember { mutableStateOf<List<dev.rostekus.yuvomi.data.net.ShoppingListSummaryDto>>(emptyList()) }
-    fun refresh() { scope.launch {
+    fun refresh(force: Boolean = true) { scope.launch {
         repository.shoppingLists().onSuccess { shoppingLists = it }
-        repository.recipes().onSuccess { recipes = it.data.data; offline = it.isOffline; updated = it.updatedAtEpochMs }
-            .onFailure { snackbar.showSnackbar(it.message ?: "Unable to load recipes") }
+        repository.syncRecipes(force).onSuccess { offline = false }
+            .onFailure { if (it is dev.rostekus.yuvomi.data.net.AppError.Offline) offline = true else snackbar.showSnackbar(it.message ?: "Unable to load recipes") }
     } }
-    LaunchedEffect(Unit) {
-        repository.cachedRecipes()?.let { recipes = it.data.data; offline = true; updated = it.updatedAtEpochMs }
-        refresh()
-    }
+    LaunchedEffect(Unit) { refresh(force = false) }
     Scaffold(topBar = { TopAppBar(title = { Text("Recipes") }) }, snackbarHost = { SnackbarHost(snackbar) }, floatingActionButton = {
         if (!offline) FloatingActionButton(onClick = { editing = null; title = ""; ingredients = ""; preparation = ""; editor = true }) { Icon(Icons.Default.Add, "New recipe") }
     }) { padding ->

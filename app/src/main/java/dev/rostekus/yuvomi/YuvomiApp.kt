@@ -33,14 +33,29 @@ class YuvomiApp : Application() {
         private set
     lateinit var familyRepository: FamilyRepository
         private set
+    lateinit var database: dev.rostekus.yuvomi.data.db.AppDatabase
+        private set
+    lateinit var localSearch: dev.rostekus.yuvomi.data.db.LocalSearch
+        private set
     lateinit var offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue
         private set
+
+    /** Wipes everything stored for the signed-in user: database, file cache and queued offline edits. */
+    fun clearLocalData() {
+        Thread {
+            runCatching { database.clearAllTables() }
+            runCatching { offlineQueue.clear() }
+        }.start()
+    }
 
     override fun onCreate() {
         super.onCreate()
         settingsStore = SettingsStore(this)
         secretStore = AndroidKeystoreSecretStore(this)
         jsonCache = JsonCache(File(filesDir, "json_cache"))
+        database = androidx.room.Room.databaseBuilder(this, dev.rostekus.yuvomi.data.db.AppDatabase::class.java, "yuvomi.db")
+            .fallbackToDestructiveMigration(dropAllTables = true)   // everything in it can be re-downloaded
+            .build()
 
         lateinit var authRepoRef: AuthRepository
         apiClient = ApiClient(
@@ -55,10 +70,12 @@ class YuvomiApp : Application() {
         )
         authRepoRef = AuthRepository(apiClient, settingsStore, secretStore, jsonCache)
         authRepository = authRepoRef
+        authRepoRef.onLocalDataCleared = { clearLocalData() }
         offlineQueue = dev.rostekus.yuvomi.data.offline.OfflineQueue(this, apiClient, File(filesDir, "offline"))
-        shoppingRepository = ShoppingRepository(apiClient, jsonCache, offlineQueue)
-        taskRepository = TaskRepository(apiClient, jsonCache, offlineQueue)
-        familyRepository = FamilyRepository(apiClient, jsonCache)
+        shoppingRepository = ShoppingRepository(apiClient, jsonCache, offlineQueue, database)
+        taskRepository = TaskRepository(apiClient, jsonCache, offlineQueue, database)
+        familyRepository = FamilyRepository(apiClient, jsonCache, database)
+        localSearch = dev.rostekus.yuvomi.data.db.LocalSearch(database)
         scheduleReminderSync(this)
         scheduleChangeWatch(this)
         if (offlineQueue.hasPending()) offlineQueue.scheduleFlush()

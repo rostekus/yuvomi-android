@@ -52,20 +52,20 @@ fun HomeScreen(repository: FamilyRepository, onSearch: () -> Unit = {}, onCalend
     var offline by remember { mutableStateOf(false) }
     var updated by remember { mutableStateOf<Long?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    fun refresh() { scope.launch {
+    fun refresh(force: Boolean = true) { scope.launch {
         refreshing = true
-        repository.dashboard().onSuccess { dashboard = it.data; offline = it.isOffline; updated = it.updatedAtEpochMs }
+        repository.dashboard(force).onSuccess { dashboard = it.data; offline = it.isOffline; updated = it.updatedAtEpochMs }
         refreshing = false
     } }
     LaunchedEffect(Unit) {
         repository.cachedDashboard()?.let { dashboard = it.data; offline = true; updated = it.updatedAtEpochMs }
-        refresh()
+        refresh(force = false)
     }
 
     Scaffold(topBar = { TopAppBar(title = { Text(when (java.time.LocalTime.now().hour) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }, style = MaterialTheme.typography.headlineSmall) }, actions = { androidx.compose.material3.IconButton(onClick = onSearch) { androidx.compose.material3.Icon(Icons.Default.Search, "Search") } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (offline) OfflineBanner(updated)
-            PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refresh(force = true) }, modifier = Modifier.fillMaxSize()) {
                 val data = dashboard
                 if (data == null && refreshing) {
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }

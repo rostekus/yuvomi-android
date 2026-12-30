@@ -42,6 +42,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,43 +70,31 @@ fun ShoppingItemsScreen(
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var items by remember { mutableStateOf<List<ShoppingItemDto>>(emptyList()) }
-    var categories by remember { mutableStateOf<List<ShoppingCategoryDto>>(emptyList()) }
+    val items by remember(listId) { shoppingRepository.observeItems(listId) }.collectAsState(initial = emptyList())
+    val updatedAt by remember(listId) { shoppingRepository.itemsSyncedAt(listId) }.collectAsState(initial = null)
+    var categories by remember(listId) { mutableStateOf(shoppingRepository.cachedCategories(listId)) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isOffline by remember { mutableStateOf(false) }
-    var updatedAt by remember { mutableStateOf<Long?>(null) }
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<ShoppingItemDto?>(null) }
     var pendingSuggestions by remember { mutableStateOf<List<dev.rostekus.yuvomi.data.net.ShoppingSuggestionDto>>(emptyList()) }
 
-    fun refresh() {
+    fun refresh(force: Boolean = true) {
         scope.launch {
             isRefreshing = true
-            shoppingRepository.refreshItems(listId)
-                .onSuccess { res ->
-                    items = res.data.data
-                    categories = res.data.categories
-                    isOffline = res.isOffline
-                    updatedAt = res.updatedAtEpochMs
-                }
+            shoppingRepository.syncItems(listId, force)
+                .onSuccess { isOffline = false; categories = shoppingRepository.cachedCategories(listId) }
                 .onFailure { err ->
-                    snackbarHostState.showSnackbar(err.message ?: "Failed to load items")
+                    if (err is dev.rostekus.yuvomi.data.net.AppError.Offline) isOffline = true
+                    else snackbarHostState.showSnackbar(err.message ?: "Failed to load items")
                 }
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(listId) {
-        shoppingRepository.getCachedItems(listId)?.let { cached ->
-            items = cached.data.data
-            categories = cached.data.categories
-            updatedAt = cached.updatedAtEpochMs
-        }
-    }
-
     LifecycleResumeEffect(listId) {
-        refresh()
+        refresh(force = false)
         onPauseOrDispose { }
     }
 

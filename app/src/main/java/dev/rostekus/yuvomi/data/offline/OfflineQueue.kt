@@ -82,6 +82,9 @@ class OfflineQueue(
     private var ops: MutableList<PendingOp> = load()
     private var nextSeq: Int = (ops.maxOfOrNull { it.seq } ?: 0) + 1
 
+    private val _ops = MutableStateFlow(ops.toList())
+    /** Emits whenever the queue changes, so lists can re-apply pending edits. */
+    val opsFlow: StateFlow<List<PendingOp>> = _ops.asStateFlow()
     private val _pending = MutableStateFlow(ops.size)
     val pending: StateFlow<Int> = _pending.asStateFlow()
     private val _dropped = MutableStateFlow(0)
@@ -100,6 +103,7 @@ class OfflineQueue(
         tmp.writeText(json.encodeToString(ListSerializer(PendingOp.serializer()), ops))
         if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
         _pending.value = ops.size
+        _ops.value = ops.toList()
     }
 
     private fun add(build: (seq: Int) -> PendingOp, replaceIf: (PendingOp) -> Boolean = { false }): PendingOp = synchronized(lock) {
@@ -112,6 +116,9 @@ class OfflineQueue(
 
     fun snapshot(): List<PendingOp> = synchronized(lock) { ops.toList() }
     fun hasPending(): Boolean = synchronized(lock) { ops.isNotEmpty() }
+
+    /** Forget everything (sign-out or server change). */
+    fun clear() = synchronized(lock) { ops.clear(); persistLocked() }
 
     // ---- enqueue ---------------------------------------------------------------------------
 

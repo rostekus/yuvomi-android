@@ -38,31 +38,20 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import dev.rostekus.yuvomi.data.net.CalendarEventDto
-import dev.rostekus.yuvomi.data.net.NoteDto
-import dev.rostekus.yuvomi.data.net.RecipeDto
-import dev.rostekus.yuvomi.data.net.ShoppingItemDto
+import dev.rostekus.yuvomi.data.db.LocalSearch
+import dev.rostekus.yuvomi.data.db.SearchResults
 import dev.rostekus.yuvomi.data.net.ShoppingListSummaryDto
-import dev.rostekus.yuvomi.data.net.TaskListItemDto
 import dev.rostekus.yuvomi.data.repo.FamilyRepository
 import dev.rostekus.yuvomi.data.repo.ShoppingRepository
 import dev.rostekus.yuvomi.data.repo.TaskRepository
 import dev.rostekus.yuvomi.ui.theme.accents
 import java.time.LocalDate
 
-private data class Corpus(
-    val tasks: List<TaskListItemDto> = emptyList(),
-    val lists: List<ShoppingListSummaryDto> = emptyList(),
-    val items: List<Pair<ShoppingListSummaryDto, ShoppingItemDto>> = emptyList(),
-    val notes: List<NoteDto> = emptyList(),
-    val recipes: List<RecipeDto> = emptyList(),
-    val events: List<CalendarEventDto> = emptyList()
-)
-
 private data class Hit(val icon: ImageVector, val tint: androidx.compose.ui.graphics.Color, val title: String, val subtitle: String, val onClick: () -> Unit)
 
 @Composable
 fun SearchScreen(
+    localSearch: LocalSearch,
     taskRepository: TaskRepository,
     shoppingRepository: ShoppingRepository,
     familyRepository: FamilyRepository,
@@ -73,45 +62,38 @@ fun SearchScreen(
     onCalendar: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(true) }
-    var corpus by remember { mutableStateOf(Corpus()) }
+    var results by remember { mutableStateOf(SearchResults()) }
+    var searched by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
 
+    // Search runs on the phone's database, so it is instant and works offline.
+    // Meanwhile quietly top up anything that is more than ~30 seconds old.
     LaunchedEffect(Unit) {
-        // Everything is searched on the phone; use the cache first so results are instant.
         runCatching { focus.requestFocus() }
-        val tasks = taskRepository.refreshTasks(null, null).getOrNull()?.data
-            ?: taskRepository.getCachedTasks(null, null)?.data.orEmpty()
-        val lists = shoppingRepository.refreshLists().getOrNull()?.data.orEmpty()
-        val items = lists.flatMap { l -> shoppingRepository.refreshItems(l.id).getOrNull()?.data?.data.orEmpty().map { l to it } }
-        val notes = familyRepository.notes().getOrNull()?.data?.data.orEmpty()
-        val recipes = familyRepository.recipes().getOrNull()?.data?.data.orEmpty()
-        val from = LocalDate.now().minusDays(30); val to = LocalDate.now().plusDays(180)
-        val events = familyRepository.calendars(from.toString(), to.toString()).getOrNull()?.data?.data.orEmpty()
-        corpus = Corpus(tasks, lists, items, notes, recipes, events)
-        loading = false
+        taskRepository.syncTasks(); shoppingRepository.syncLists(); familyRepository.syncNotes(); familyRepository.syncRecipes()
+        val today = LocalDate.now()
+        familyRepository.syncEvents(today.withDayOfMonth(1).toString(), today.withDayOfMonth(today.lengthOfMonth()).toString())
+    }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) { results = SearchResults(); searched = false; return@LaunchedEffect }
+        kotlinx.coroutines.delay(120)
+        results = localSearch.search(q); searched = true
     }
 
     val q = query.trim()
     val acc = MaterialTheme.accents
-    val hits: List<Hit> = if (q.length < 2) emptyList() else buildList {
-        fun String?.has() = this?.contains(q, ignoreCase = true) == true
-        corpus.tasks.filter { it.title.has() || it.description.has() }.forEach { t ->
+    val hits: List<Hit> = buildList {
+        results.tasks.forEach { t ->
             add(Hit(Icons.Default.CheckCircle, acc.tasks, t.title, "Task · ${t.status}" + (t.dueDate?.let { " · due $it" } ?: "")) { onTask(t.id) })
         }
-        corpus.items.filter { (_, i) -> i.name.has() || i.notes.has() }.forEach { (l, i) ->
-            add(Hit(Icons.Default.ShoppingCart, acc.shopping, i.name, "Shopping · ${l.name}" + (if (i.isChecked == 1) " · checked" else "")) { onShoppingList(l) })
+        results.items.forEach { (l, i) ->
+            add(Hit(Icons.Default.ShoppingCart, acc.shopping, i.name, "Shopping" + (l?.let { " · ${it.name}" } ?: "") + (if (i.isChecked == 1) " · checked" else "")) { l?.let(onShoppingList) })
         }
-        corpus.lists.filter { it.name.has() }.forEach { l -> add(Hit(Icons.Default.ShoppingCart, acc.shopping, l.name, "Shopping list") { onShoppingList(l) }) }
-        corpus.events.filter { it.title.has() || it.location.has() || it.description.has() }.forEach { e ->
-            add(Hit(Icons.Default.CalendarMonth, acc.calendar, e.title, "Event · ${e.startDateTime.take(10)}") { onCalendar() })
-        }
-        corpus.notes.filter { it.title.has() || it.content.has() }.forEach { n ->
-            add(Hit(Icons.Default.NoteAlt, acc.notes, n.title?.takeIf(String::isNotBlank) ?: n.content.lineSequence().first().take(60), "Note") { onNotes() })
-        }
-        corpus.recipes.filter { it.title.has() || it.ingredients.any { ing -> ing.name.has() } }.forEach { r ->
-            add(Hit(Icons.Default.MenuBook, acc.meals, r.title, "Recipe") { onRecipes() })
-        }
+        results.lists.forEach { l -> add(Hit(Icons.Default.ShoppingCart, acc.shopping, l.name, "Shopping list") { onShoppingList(l) }) }
+        results.events.forEach { e -> add(Hit(Icons.Default.CalendarMonth, acc.calendar, e.title, "Event · ${e.startDateTime.take(10)}") { onCalendar() }) }
+        results.notes.forEach { n -> add(Hit(Icons.Default.NoteAlt, acc.notes, n.title?.takeIf(String::isNotBlank) ?: n.content.lineSequence().first().take(60), "Note") { onNotes() }) }
+        results.recipes.forEach { r -> add(Hit(Icons.Default.MenuBook, acc.meals, r.title, "Recipe") { onRecipes() }) }
     }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Search") }) }) { padding ->
@@ -124,9 +106,8 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus)
             )
             when {
-                loading && hits.isEmpty() -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) { CircularProgressIndicator() }
                 q.length < 2 -> Text("Type at least 2 letters.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                hits.isEmpty() -> Text("No results for “$q”.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                searched && hits.isEmpty() -> Text("No results for “$q”.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(hits) { hit ->
                         Card(Modifier.fillMaxWidth().clickable(onClick = hit.onClick), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {

@@ -19,65 +19,83 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.util.UUID
+import dev.rostekus.yuvomi.data.db.AppDatabase
+import dev.rostekus.yuvomi.data.db.isFresh
+import dev.rostekus.yuvomi.data.db.markSynced
+import dev.rostekus.yuvomi.data.db.toDto
+import dev.rostekus.yuvomi.data.db.toRow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class ShoppingRepository(
     private val apiClient: ApiClient,
     private val jsonCache: JsonCache,
-    private val offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue? = null
+    private val offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue? = null,
+    private val db: AppDatabase
 ) {
     private val q get() = offlineQueue
-    private fun pendingItems(listId: Int, items: List<ShoppingItemDto>) = q?.overlayItems(listId, items) ?: items
-    private fun withPending(listId: Int, r: ShoppingItemsResponseDto) = if (q == null) r else r.copy(data = pendingItems(listId, r.data))
+    private val syncMutex = Mutex()
 
-    fun getCachedLists(): CachedResult<List<ShoppingListSummaryDto>>? {
-        val cached = jsonCache.read(CACHE_LISTS_KEY, ShoppingListsResponseDto.serializer()) ?: return null
-        return CachedResult(cached.data.data, isOffline = false, updatedAtEpochMs = cached.updatedAtEpochMs)
-    }
+    fun observeLists(): Flow<List<ShoppingListSummaryDto>> = db.shopping().observeLists().map { rows -> rows.map { it.toDto() } }.flowOn(Dispatchers.Default)
 
-    suspend fun refreshLists(): Result<CachedResult<List<ShoppingListSummaryDto>>> = withContext(Dispatchers.IO) {
-        try {
-            val response = apiClient.requireApi().getShoppingLists()
-            val now = System.currentTimeMillis()
-            jsonCache.write(CACHE_LISTS_KEY, ShoppingListsResponseDto.serializer(), response, now)
-            Result.success(CachedResult(response.data, isOffline = false, updatedAtEpochMs = now))
-        } catch (t: Throwable) {
-            val mapped = ErrorMapper.fromThrowable(t)
-            if (mapped is AppError.Offline) {
-                val cached = jsonCache.read(CACHE_LISTS_KEY, ShoppingListsResponseDto.serializer())
-                if (cached != null) {
-                    return@withContext Result.success(
-                        CachedResult(cached.data.data, isOffline = true, updatedAtEpochMs = cached.updatedAtEpochMs)
-                    )
-                }
+    fun observeItems(listId: Int): Flow<List<ShoppingItemDto>> =
+        combine(db.shopping().observeItems(listId), q?.opsFlow ?: flowOf(emptyList())) { rows, _ ->
+            val items = rows.map { it.toDto() }
+            q?.overlayItems(listId, items) ?: items
+        }.flowOn(Dispatchers.Default)
+
+    fun listsSyncedAt() = db.sync().observe(SYNC_LISTS)
+    fun itemsSyncedAt(listId: Int) = db.sync().observe("shopping_items_$listId")
+
+    /** Categories (and their order) for one list, as of the last sync. */
+    fun cachedCategories(listId: Int): List<ShoppingCategoryDto> =
+        jsonCache.read(itemsCacheKey(listId), ShoppingItemsResponseDto.serializer())?.data?.categories.orEmpty()
+
+    /** Refreshes the lists and then the items of every list, so each list works offline. */
+    suspend fun syncLists(force: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            if (!force && isFresh(db.sync(), SYNC_LISTS)) return@withLock Result.success(Unit)
+            try {
+                q?.takeIf { it.hasPending() }?.flush()
+                val lists = apiClient.requireApi().getShoppingLists().data
+                db.shopping().replaceLists(lists.mapIndexed { i, l -> l.toRow(i) })
+                markSynced(db.sync(), SYNC_LISTS)
+                lists.forEach { l -> fetchItems(l.id) }   // best effort, one list failing must not fail the rest
+                Result.success(Unit)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Result.failure(ErrorMapper.fromThrowable(t))
             }
-            Result.failure(mapped)
         }
     }
 
-    fun getCachedItems(listId: Int): CachedResult<ShoppingItemsResponseDto>? {
-        val cached = jsonCache.read(itemsCacheKey(listId), ShoppingItemsResponseDto.serializer()) ?: return null
-        return CachedResult(withPending(listId, cached.data), isOffline = false, updatedAtEpochMs = cached.updatedAtEpochMs)
+    suspend fun syncItems(listId: Int, force: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            if (!force && isFresh(db.sync(), "shopping_items_$listId")) return@withLock Result.success(Unit)
+            try {
+                q?.takeIf { it.hasPending() }?.flush()
+                if (!fetchItems(listId)) Result.failure(AppError.Offline()) else Result.success(Unit)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Result.failure(ErrorMapper.fromThrowable(t))
+            }
+        }
     }
 
-    suspend fun refreshItems(listId: Int): Result<CachedResult<ShoppingItemsResponseDto>> = withContext(Dispatchers.IO) {
-        try {
-            q?.takeIf { it.hasPending() }?.flush()
-            val response = apiClient.requireApi().getShoppingItems(listId)
-            val now = System.currentTimeMillis()
-            jsonCache.write(itemsCacheKey(listId), ShoppingItemsResponseDto.serializer(), response, now)
-            Result.success(CachedResult(withPending(listId, response), isOffline = false, updatedAtEpochMs = now))
-        } catch (t: Throwable) {
-            val mapped = ErrorMapper.fromThrowable(t)
-            if (mapped is AppError.Offline) {
-                val cached = jsonCache.read(itemsCacheKey(listId), ShoppingItemsResponseDto.serializer())
-                if (cached != null) {
-                    return@withContext Result.success(
-                        CachedResult(withPending(listId, cached.data), isOffline = true, updatedAtEpochMs = cached.updatedAtEpochMs)
-                    )
-                }
-            }
-            Result.failure(mapped)
-        }
+    private suspend fun fetchItems(listId: Int): Boolean = try {
+        val response = apiClient.requireApi().getShoppingItems(listId)
+        db.shopping().replaceItems(listId, response.data.mapIndexed { i, item -> item.toRow(i) })
+        jsonCache.write(itemsCacheKey(listId), ShoppingItemsResponseDto.serializer(), response.copy(data = emptyList()), System.currentTimeMillis())
+        markSynced(db.sync(), "shopping_items_$listId")
+        true
+    } catch (t: Throwable) {
+        if (t is kotlinx.coroutines.CancellationException) throw t
+        false
     }
 
     suspend fun addItem(
@@ -199,6 +217,7 @@ class ShoppingRepository(
 
     companion object {
         private const val CACHE_LISTS_KEY = "shopping_lists"
-        private fun itemsCacheKey(listId: Int) = "shopping_items_$listId"
+        private const val SYNC_LISTS = "shopping_lists"
+        private fun itemsCacheKey(listId: Int) = "shopping_cats_$listId"
     }
 }

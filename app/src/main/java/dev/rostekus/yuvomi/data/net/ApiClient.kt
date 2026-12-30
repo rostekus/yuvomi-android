@@ -29,6 +29,12 @@ class ApiClient(
         .writeTimeout(20, TimeUnit.SECONDS)
         .addInterceptor(CustomHeadersInterceptor(originProvider, headersProvider))
         .addInterceptor(AuthInterceptor(originProvider, tokenProvider, onUnauthorized))
+        .addInterceptor { chain ->
+            // Any write means the local copies may be out of date, so the next screen sync must not be skipped.
+            val request = chain.request()
+            if (request.method != "GET" && request.method != "HEAD") dev.rostekus.yuvomi.data.db.MutationClock.last = System.currentTimeMillis()
+            chain.proceed(request)
+        }
         .build()
 
     @Volatile

@@ -21,53 +21,63 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.util.UUID
+import dev.rostekus.yuvomi.data.db.AppDatabase
+import dev.rostekus.yuvomi.data.db.isFresh
+import dev.rostekus.yuvomi.data.db.markSynced
+import dev.rostekus.yuvomi.data.db.toDto
+import dev.rostekus.yuvomi.data.db.toRow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class TaskRepository(
     private val apiClient: ApiClient,
     private val jsonCache: JsonCache,
-    private val offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue? = null
+    private val offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue? = null,
+    private val db: AppDatabase
 ) {
     private val q get() = offlineQueue
-    private fun pending(statuses: List<String>?, tasks: List<TaskListItemDto>) = q?.overlayTasks(statuses, tasks) ?: tasks
 
-    fun getCachedTasks(assignedTo: Int?, statuses: List<String>?): CachedResult<List<TaskListItemDto>>? {
-        val cached = jsonCache.read(tasksCacheKey(assignedTo, statuses), TaskListResponseDto.serializer())
-            ?: return null
-        return CachedResult(pending(statuses, cached.data.data), isOffline = false, updatedAtEpochMs = cached.updatedAtEpochMs)
-    }
+    /** Tasks straight from the local database, with offline edits applied, filtered the way the screen asks. */
+    fun observeTasks(assignedTo: Int?, statuses: List<String>?): kotlinx.coroutines.flow.Flow<List<TaskListItemDto>> =
+        kotlinx.coroutines.flow.combine(db.tasks().observeAll(), q?.opsFlow ?: kotlinx.coroutines.flow.flowOf(emptyList())) { rows, _ ->
+            val all = rows.map { it.toDto() }
+            val withPending = q?.overlayTasks(null, all) ?: all
+            withPending.filter { (assignedTo == null || it.assignedTo == assignedTo) && (statuses == null || it.status in statuses) }
+        }.flowOn(Dispatchers.Default)
 
-    suspend fun refreshTasks(
-        assignedTo: Int?,
-        statuses: List<String>?
-    ): Result<CachedResult<List<TaskListItemDto>>> = withContext(Dispatchers.IO) {
-        val key = tasksCacheKey(assignedTo, statuses)
-        try {
-            q?.takeIf { it.hasPending() }?.flush()
-            val response = apiClient.requireApi().getTasks(assignedTo = assignedTo, statuses = statuses)
-            val now = System.currentTimeMillis()
-            jsonCache.write(key, TaskListResponseDto.serializer(), response, now)
-            response.data.forEach { task ->
-                val detail = TaskDetailDto(
-                    id = task.id, title = task.title, description = task.description, category = task.category,
-                    priority = task.priority, status = task.status, dueDate = task.dueDate, dueTime = task.dueTime,
-                    assignedTo = task.assignedTo, assignedName = task.assignedName, createdBy = task.createdBy,
-                    locked = task.locked, externalRrule = task.externalRrule,
-                    subtasks = task.subtasks.map { sub -> TaskListItemDto(id = sub.id, title = sub.title, status = sub.status) }
-                )
-                jsonCache.write(detailCacheKey(task.id), TaskDetailResponseDto.serializer(), TaskDetailResponseDto(detail), now)
-            }
-            Result.success(CachedResult(pending(statuses, response.data), isOffline = false, updatedAtEpochMs = now))
-        } catch (t: Throwable) {
-            val mapped = ErrorMapper.fromThrowable(t)
-            if (mapped is AppError.Offline) {
-                val cached = jsonCache.read(key, TaskListResponseDto.serializer())
-                if (cached != null) {
-                    return@withContext Result.success(
-                        CachedResult(pending(statuses, cached.data.data), isOffline = true, updatedAtEpochMs = cached.updatedAtEpochMs)
+    fun tasksSyncedAt() = db.sync().observe(SYNC_TASKS)
+
+    private val syncMutex = Mutex()
+
+    /** Refreshes the local task list from the server. Skipped when the data is newer than [FRESH_MS] unless [force]. */
+    suspend fun syncTasks(force: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            if (!force && isFresh(db.sync(), SYNC_TASKS)) return@withLock Result.success(Unit)
+            try {
+                q?.takeIf { it.hasPending() }?.flush()
+                val api = apiClient.requireApi()
+                val open = api.getTasks(assignedTo = null, statuses = listOf("open", "in_progress")).data
+                val done = api.getTasks(assignedTo = null, statuses = listOf("done")).data
+                val all = (open + done).distinctBy { it.id }
+                db.tasks().replaceAll(all.mapIndexed { index, task -> task.toRow(index) })
+                markSynced(db.sync(), SYNC_TASKS)
+                val now = System.currentTimeMillis()
+                all.forEach { task ->
+                    val detail = TaskDetailDto(
+                        id = task.id, title = task.title, description = task.description, category = task.category,
+                        priority = task.priority, status = task.status, dueDate = task.dueDate, dueTime = task.dueTime,
+                        assignedTo = task.assignedTo, assignedName = task.assignedName, createdBy = task.createdBy,
+                        locked = task.locked, externalRrule = task.externalRrule,
+                        subtasks = task.subtasks.map { sub -> TaskListItemDto(id = sub.id, title = sub.title, status = sub.status) }
                     )
+                    jsonCache.write(detailCacheKey(task.id), TaskDetailResponseDto.serializer(), TaskDetailResponseDto(detail), now)
                 }
+                Result.success(Unit)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Result.failure(ErrorMapper.fromThrowable(t))
             }
-            Result.failure(mapped)
         }
     }
 
@@ -105,13 +115,6 @@ class TaskRepository(
         val key = detailCacheKey(id)
         try {
             val response = apiClient.requireApi().getTaskDetail(id)
-            jsonCache.write(tasksCacheKey(null, listOf("open", "in_progress")), TaskListResponseDto.serializer(), TaskListResponseDto(listOf(TaskListItemDto(
-                id = response.data.id, title = response.data.title, description = response.data.description,
-                category = response.data.category, priority = response.data.priority, status = response.data.status,
-                dueDate = response.data.dueDate, dueTime = response.data.dueTime, assignedTo = response.data.assignedTo,
-                assignedName = response.data.assignedName, createdBy = response.data.createdBy, locked = response.data.locked,
-                externalRrule = response.data.externalRrule, subtasks = response.data.subtasks.map { dev.rostekus.yuvomi.data.net.TaskSubtaskSummaryDto(it.id, it.title, it.status) }
-            ))), System.currentTimeMillis())
             val now = System.currentTimeMillis()
             jsonCache.write(key, TaskDetailResponseDto.serializer(), response, now)
             Result.success(CachedResult(response.data, isOffline = false, updatedAtEpochMs = now))
@@ -294,12 +297,7 @@ class TaskRepository(
 
     companion object {
         private const val CACHE_OPTIONS_KEY = "task_options"
-        private fun tasksCacheKey(assignedTo: Int?, statuses: List<String>?): String {
-            val who = assignedTo?.toString() ?: "all"
-            val st = statuses?.joinToString("_") ?: "all"
-            return "tasks_${who}_$st"
-        }
-
+        private const val SYNC_TASKS = "tasks"
         private fun detailCacheKey(id: Int) = "task_detail_$id"
     }
 }

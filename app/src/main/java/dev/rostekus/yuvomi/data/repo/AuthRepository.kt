@@ -114,6 +114,7 @@ class AuthRepository(
                 secretStore.clearCredential()
                 settingsStore.clearUserInfo()
                 jsonCache.clearAll()
+                onLocalDataCleared()
                 _isLoggedIn.value = false
             }
             settingsStore.setServerUrl(origin)
@@ -217,9 +218,13 @@ class AuthRepository(
         clearLocalSession()
     }
 
+    /** Called after the file cache is wiped so the database and offline queue are wiped too. */
+    var onLocalDataCleared: () -> Unit = {}
+
     fun handleUnauthorized() {
         secretStore.clearCredential()
         jsonCache.clearAll()
+        onLocalDataCleared()
         _isLoggedIn.value = false
     }
 
@@ -227,6 +232,7 @@ class AuthRepository(
         secretStore.clearCredential()
         settingsStore.clearUserInfo()
         jsonCache.clearAll()
+        onLocalDataCleared()
         _isLoggedIn.value = false
     }
 }

@@ -38,6 +38,7 @@ import dev.rostekus.yuvomi.LaunchAction
 import dev.rostekus.yuvomi.MainActivity
 import dev.rostekus.yuvomi.YuvomiApp
 import dev.rostekus.yuvomi.data.net.DashboardResponseDto
+import kotlinx.coroutines.flow.first
 import dev.rostekus.yuvomi.data.net.ShoppingItemDto
 import androidx.glance.appwidget.components.Scaffold
 import androidx.glance.appwidget.components.TitleBar
@@ -126,12 +127,13 @@ class ShoppingWidget : GlanceAppWidget() {
         var listName = "Shopping"
         var items: List<ShoppingItemDto> = emptyList()
         if (signedIn) {
-            val lists = app.shoppingRepository.refreshLists().getOrNull()?.data ?: app.shoppingRepository.getCachedLists()?.data.orEmpty()
+            app.shoppingRepository.syncLists()   // no-op when fresh; offline we just show what is stored
+            val lists = app.shoppingRepository.observeLists().first()
             // First list that still has something left to buy, otherwise the first list.
             val list = lists.firstOrNull { it.itemTotal > it.itemChecked } ?: lists.firstOrNull()
             if (list != null) {
                 listName = list.name
-                items = (app.shoppingRepository.refreshItems(list.id).getOrNull()?.data?.data ?: emptyList()).filter { it.isChecked == 0 }
+                items = app.shoppingRepository.observeItems(list.id).first().filter { it.isChecked == 0 }
             }
         }
         provideContent {
@@ -163,6 +165,7 @@ class CheckItemAction : ActionCallback {
         val app = context.applicationContext as YuvomiApp
         val id = parameters[ItemIdKey] ?: return
         app.shoppingRepository.toggleChecked(id, true)
+        app.shoppingRepository.syncLists(force = true)
         ShoppingWidget().update(context, glanceId)
     }
 }

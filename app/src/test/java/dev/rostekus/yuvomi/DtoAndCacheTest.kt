@@ -1,6 +1,12 @@
 package dev.rostekus.yuvomi
 
-import dev.rostekus.yuvomi.data.net.ApiClient
+import dev.rostekus.yuvomi.data.db.key
+import dev.rostekus.yuvomi.data.db.lastDay
+import dev.rostekus.yuvomi.data.db.likeEscape
+import dev.rostekus.yuvomi.data.db.toDto
+import dev.rostekus.yuvomi.data.db.toRow
+import dev.rostekus.yuvomi.data.net.CalendarEventDto
+import dev.rostekus.yuvomi.data.net.ShoppingItemDto
 import dev.rostekus.yuvomi.data.net.CalendarResponseDto
 import dev.rostekus.yuvomi.data.net.MealsResponseDto
 import dev.rostekus.yuvomi.data.net.NotesResponseDto
@@ -10,17 +16,10 @@ import dev.rostekus.yuvomi.data.net.ShoppingListsResponseDto
 import dev.rostekus.yuvomi.data.net.TaskDetailResponseDto
 import dev.rostekus.yuvomi.data.net.TaskListResponseDto
 import dev.rostekus.yuvomi.data.net.TaskOptionsResponseDto
-import dev.rostekus.yuvomi.data.repo.ShoppingRepository
-import dev.rostekus.yuvomi.data.repo.TaskRepository
-import dev.rostekus.yuvomi.data.store.JsonCache
-import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.file.Files
 
 class DtoAndCacheTest {
 
@@ -139,56 +138,55 @@ class DtoAndCacheTest {
     }
 
     @Test
-    fun `offline falls back to json cache for shopping and tasks`() = runTest {
-        val tempDir = Files.createTempDirectory("yuvomi_cache_test").toFile()
-        try {
-            val server = MockWebServer()
-            server.start()
-            val origin = "http://${server.hostName}:${server.port}"
+    fun `task rows keep the full payload and filter columns`() {
+        val dto = json.decodeFromString<TaskListResponseDto>(
+            """{"data":[{"id":9,"title":"Buy soap","description":"lavender","priority":"high","status":"in_progress","assigned_to":4,"due_date":"2026-12-31","subtask_total":2,"subtask_done":1,"subtasks":[]}]}"""
+        ).data.first()
+        val row = dto.toRow(3)
+        assertEquals(9, row.id)
+        assertEquals("in_progress", row.status)
+        assertEquals(4, row.assignedTo)
+        assertEquals(3, row.position)
+        val back = row.toDto()
+        assertEquals(dto, back)
+        assertEquals("high", back.priority)
+        assertEquals(2, back.subtaskTotal)
+    }
 
-            server.enqueue(
-                MockResponse(
-                    code = 200,
-                    body = """{"data":[{"id":1,"name":"Weekly","item_total":3,"item_checked":1,"accepts_new_items":1}]}"""
-                )
-            )
-            server.enqueue(
-                MockResponse(
-                    code = 200,
-                    body = """{"data":[{"id":9,"title":"Buy soap","priority":"none","status":"open","subtask_total":0,"subtask_done":0,"subtasks":[]}]}"""
-                )
-            )
+    @Test
+    fun `shopping rows round trip`() {
+        val list = json.decodeFromString<ShoppingListsResponseDto>(
+            """{"data":[{"id":1,"name":"Weekly","item_total":3,"item_checked":1,"accepts_new_items":1}]}"""
+        ).data.first()
+        assertEquals(list, list.toRow(0).toDto())
+        val item = ShoppingItemDto(id = 5, listId = 1, name = "Milk", quantity = "2", category = "Dairy", isChecked = 1)
+        val row = item.toRow(7)
+        assertEquals(1, row.listId)
+        assertEquals(item, row.toDto())
+    }
 
-            val apiClient = ApiClient(
-                originProvider = { origin },
-                headersProvider = { emptyList() },
-                tokenProvider = { "token" },
-                onUnauthorized = {}
-            )
-            val cache = JsonCache(tempDir)
-            val shoppingRepo = ShoppingRepository(apiClient, cache)
-            val taskRepo = TaskRepository(apiClient, cache)
+    @Test
+    fun `event rows cover multi day events but not exclusive end dates`() {
+        fun event(start: String, end: String?, allDay: Boolean) =
+            CalendarEventDto(id = 1, title = "Trip", startDateTime = start, endDateTime = end, allDay = allDay)
+        // timed event on one day
+        assertEquals("2026-12-30", event("2026-12-30T09:00", "2026-12-30T10:00", false).lastDay())
+        // all-day event with an exclusive end date: Dec 24 to Dec 26 covers 24 and 25
+        assertEquals("2026-12-25", event("2026-12-24", "2026-12-26", true).lastDay())
+        // timed event that ends exactly at midnight does not spill onto the next day
+        assertEquals("2026-12-30", event("2026-12-30T22:00", "2026-12-31T00:00", false).lastDay())
+        // no end date
+        assertEquals("2026-12-30", event("2026-12-30", null, true).lastDay())
+        // recurring instances of one series get different keys
+        val a = event("2026-12-30", null, true).copy(recurrenceId = "2026-12-30")
+        val b = event("2027-01-06", null, true).copy(recurrenceId = "2027-01-06")
+        assertTrue(a.key() != b.key())
+    }
 
-            val onlineShopping = shoppingRepo.refreshLists().getOrThrow()
-            assertEquals(false, onlineShopping.isOffline)
-            assertEquals("Weekly", onlineShopping.data.first().name)
-
-            val onlineTasks = taskRepo.refreshTasks(null, listOf("open", "in_progress")).getOrThrow()
-            assertEquals(false, onlineTasks.isOffline)
-            assertEquals("Buy soap", onlineTasks.data.first().title)
-
-            // Shut down server to simulate offline
-            server.close()
-
-            val offlineShopping = shoppingRepo.refreshLists().getOrThrow()
-            assertTrue(offlineShopping.isOffline)
-            assertEquals("Weekly", offlineShopping.data.first().name)
-
-            val offlineTasks = taskRepo.refreshTasks(null, listOf("open", "in_progress")).getOrThrow()
-            assertTrue(offlineTasks.isOffline)
-            assertEquals("Buy soap", offlineTasks.data.first().title)
-        } finally {
-            tempDir.deleteRecursively()
-        }
+    @Test
+    fun `search input is escaped so wildcards match literally`() {
+        assertEquals("100\\%", likeEscape("100%"))
+        assertEquals("a\\_b", likeEscape("a_b"))
+        assertEquals("c:\\\\dir", likeEscape("c:\\dir"))
     }
 }

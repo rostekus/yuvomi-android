@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import dev.rostekus.yuvomi.ui.theme.accents
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +67,12 @@ fun CalendarScreen(repository: FamilyRepository) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var month by remember { mutableStateOf(YearMonth.now()) }
-    var events by remember { mutableStateOf<List<CalendarEventDto>>(emptyList()) }
+    val rangeFrom = month.atDay(1).toString()
+    val rangeTo = month.atEndOfMonth().toString()
+    // Events come from the local database; a month you have seen once is available offline.
+    val events by remember(month) { repository.observeEvents(rangeFrom, rangeTo) }.collectAsState(initial = emptyList())
+    val updated by remember(month) { repository.eventsSyncedAt(rangeFrom, rangeTo) }.collectAsState(initial = null)
     var offline by remember { mutableStateOf(false) }
-    var updated by remember { mutableStateOf<Long?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
@@ -78,17 +82,16 @@ fun CalendarScreen(repository: FamilyRepository) {
     var selectedDay by remember { mutableStateOf(LocalDate.now()) }
     var pendingDelete by remember { mutableStateOf<CalendarEventDto?>(null) }
     var pendingEdit by remember { mutableStateOf<CalendarEventDto?>(null) }
-    fun refresh() { scope.launch {
-        repository.calendars(month.atDay(1).toString(), month.atEndOfMonth().toString())
-            .onSuccess { events = it.data.data; offline = it.isOffline; updated = it.updatedAtEpochMs }
-            .onFailure { snackbar.showSnackbar(it.message ?: "Unable to load calendar") }
-    } }
-    LaunchedEffect(month) {
-        repository.cachedCalendars(month.atDay(1).toString(), month.atEndOfMonth().toString())?.let {
-            events = it.data.data; offline = true; updated = it.updatedAtEpochMs
+    fun refresh(force: Boolean = true) { scope.launch {
+        repository.syncEvents(rangeFrom, rangeTo, force)
+            .onSuccess { offline = false }
+            .onFailure { if (it is dev.rostekus.yuvomi.data.net.AppError.Offline) offline = true else snackbar.showSnackbar(it.message ?: "Unable to load calendar") }
+        // Quietly fetch the neighbouring months so paging through the calendar is instant (and works offline).
+        if (!offline) listOf(month.minusMonths(1), month.plusMonths(1)).forEach { m ->
+            repository.syncEvents(m.atDay(1).toString(), m.atEndOfMonth().toString(), force = false)
         }
-        refresh()
-    }
+    } }
+    LaunchedEffect(month) { refresh(force = false) }
 
     Scaffold(topBar = { TopAppBar(
         title = { Text("Calendar") },

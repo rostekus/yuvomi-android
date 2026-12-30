@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,22 +48,21 @@ import kotlinx.serialization.json.JsonPrimitive
 fun NotesScreen(repository: FamilyRepository) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var notes by remember { mutableStateOf<List<NoteDto>>(emptyList()) }
+    val notes by remember { repository.observeNotes() }.collectAsState(initial = emptyList())
     var offline by remember { mutableStateOf(false) }
-    var updated by remember { mutableStateOf<Long?>(null) }
+    val updated by remember { repository.notesSyncedAt() }.collectAsState(initial = null)
     var showEditor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<NoteDto?>(null) }
     var categories by remember { mutableStateOf<List<dev.rostekus.yuvomi.data.net.NoteCategoryDto>>(emptyList()) }
     var selectedCategory by remember { mutableStateOf<Int?>(null) }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    fun refresh() { scope.launch {
-        repository.notes().onSuccess { notes = it.data.data; offline = it.isOffline; updated = it.updatedAtEpochMs }
-            .onFailure { snackbar.showSnackbar(it.message ?: "Unable to load notes") }
+    fun refresh(force: Boolean = true) { scope.launch {
+        repository.syncNotes(force).onSuccess { offline = false }
+            .onFailure { if (it is dev.rostekus.yuvomi.data.net.AppError.Offline) offline = true else snackbar.showSnackbar(it.message ?: "Unable to load notes") }
     } }
     fun visibleNotes() = if (selectedCategory == null) notes else notes.filter { note -> note.categories.any { it.id == selectedCategory } }
-    LaunchedEffect(Unit) { repository.cachedNotes()?.let { notes = it.data.data; offline = true; updated = it.updatedAtEpochMs } }
-    LaunchedEffect(Unit) { repository.categories().onSuccess { categories = it }; refresh() }
+    LaunchedEffect(Unit) { repository.categories().onSuccess { categories = it }; refresh(force = false) }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Notes") }) }, snackbarHost = { SnackbarHost(snackbar) }, floatingActionButton = {
         if (!offline) FloatingActionButton(onClick = { editing = null; title = ""; content = ""; showEditor = true }) { Icon(Icons.Default.Add, "New note") }
@@ -70,7 +70,7 @@ fun NotesScreen(repository: FamilyRepository) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (offline) OfflineBanner(updated)
             if (categories.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { TextButton(onClick = { selectedCategory = null; refresh() }) { Text("All") } }
+                item { TextButton(onClick = { selectedCategory = null }) { Text("All") } }
                 items(categories, key = { it.id }) { category ->
                     TextButton(onClick = { selectedCategory = category.id }) { Text(category.name) }
                 }

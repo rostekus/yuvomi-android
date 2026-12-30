@@ -12,9 +12,61 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.put
 import java.util.UUID
+import dev.rostekus.yuvomi.data.db.AppDatabase
+import dev.rostekus.yuvomi.data.db.isFresh
+import dev.rostekus.yuvomi.data.db.markSynced
+import dev.rostekus.yuvomi.data.db.toDto
+import dev.rostekus.yuvomi.data.db.toRow
+import dev.rostekus.yuvomi.data.net.CalendarEventDto
+import dev.rostekus.yuvomi.data.net.NoteDto
+import dev.rostekus.yuvomi.data.net.RecipeDto
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Cached reads and authenticated writes for the family modules added to the app. */
-class FamilyRepository(private val api: ApiClient, private val cache: JsonCache) {
+class FamilyRepository(private val api: ApiClient, private val cache: JsonCache, private val db: AppDatabase) {
+    private val syncMutex = Mutex()
+
+    // ---- local-first reads: screens observe the database, sync* refreshes it from the server ----------
+
+    fun observeNotes(): Flow<List<NoteDto>> = db.notes().observeAll().map { rows -> rows.map { it.toDto() } }.flowOn(Dispatchers.Default)
+    fun notesSyncedAt() = db.sync().observe("notes")
+    suspend fun syncNotes(force: Boolean = false): Result<Unit> = syncList("notes", force) {
+        db.notes().replaceAll(api.requireApi().getNotes().data.mapIndexed { i, n -> n.toRow(i) })
+    }
+
+    fun recipesSyncedAt() = db.sync().observe("recipes")
+    fun observeRecipes(): Flow<List<RecipeDto>> = db.recipes().observeAll().map { rows -> rows.map { it.toDto() } }.flowOn(Dispatchers.Default)
+    suspend fun syncRecipes(force: Boolean = false): Result<Unit> = syncList("recipes", force) {
+        db.recipes().replaceAll(api.requireApi().getRecipes().data.mapIndexed { i, r -> r.toRow(i) })
+    }
+
+    /** Events overlapping [from, to] (yyyy-MM-dd), from the local database. */
+    fun observeEvents(from: String, to: String): Flow<List<CalendarEventDto>> =
+        db.events().observeRange(from, to).map { rows -> rows.map { it.toDto() } }.flowOn(Dispatchers.Default)
+    fun eventsSyncedAt(from: String, to: String) = db.sync().observe("events_${from}_$to")
+    suspend fun syncEvents(from: String, to: String, force: Boolean = false): Result<Unit> = syncList("events_${from}_$to", force) {
+        val events = api.requireApi().getCalendar(from, to).data
+        db.events().replaceRange(from, to, events.map { it.toRow() })
+    }
+
+    private suspend fun syncList(key: String, force: Boolean, fetchAndStore: suspend () -> Unit): Result<Unit> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            if (!force && isFresh(db.sync(), key)) return@withLock Result.success(Unit)
+            try {
+                fetchAndStore()
+                markSynced(db.sync(), key)
+                Result.success(Unit)
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Result.failure(ErrorMapper.fromThrowable(t))
+            }
+        }
+    }
+
     private suspend fun <T> read(key: String, serializer: KSerializer<T>, fetch: suspend () -> T): Result<CachedResult<T>> =
         withContext(Dispatchers.IO) {
             try {
@@ -47,22 +99,19 @@ class FamilyRepository(private val api: ApiClient, private val cache: JsonCache)
         } catch (t: Throwable) { Result.failure(ErrorMapper.fromThrowable(t)) }
     }
 
-    suspend fun dashboard() = read("dashboard", DashboardResponseDto.serializer()) { api.requireApi().getDashboard() }
+    /** Skips the request when the stored dashboard is under ~30 s old and nothing was edited since, unless [force]. */
+    suspend fun dashboard(force: Boolean = true): Result<CachedResult<DashboardResponseDto>> {
+        if (!force) cache.read("dashboard", DashboardResponseDto.serializer())?.let {
+            val age = System.currentTimeMillis() - it.updatedAtEpochMs
+            if (age in 0..dev.rostekus.yuvomi.data.db.FRESH_MS && it.updatedAtEpochMs > dev.rostekus.yuvomi.data.db.MutationClock.last)
+                return Result.success(CachedResult(it.data, false, it.updatedAtEpochMs))
+        }
+        return read("dashboard", DashboardResponseDto.serializer()) { api.requireApi().getDashboard() }
+    }
     fun cachedDashboard(): CachedResult<DashboardResponseDto>? = cache.read("dashboard", DashboardResponseDto.serializer())?.let { CachedResult(it.data, true, it.updatedAtEpochMs) }
-    suspend fun notes() = read("notes", dev.rostekus.yuvomi.data.net.NotesResponseDto.serializer()) { api.requireApi().getNotes() }
-    fun cachedNotes(): CachedResult<dev.rostekus.yuvomi.data.net.NotesResponseDto>? = cache.read("notes", dev.rostekus.yuvomi.data.net.NotesResponseDto.serializer())?.let {
-        CachedResult(it.data, true, it.updatedAtEpochMs)
-    }
-    suspend fun calendars(from: String, to: String) = read("calendar_${from}_$to", dev.rostekus.yuvomi.data.net.CalendarResponseDto.serializer()) { api.requireApi().getCalendar(from, to) }
-    fun cachedCalendars(from: String, to: String): CachedResult<dev.rostekus.yuvomi.data.net.CalendarResponseDto>? = cache.read("calendar_${from}_$to", dev.rostekus.yuvomi.data.net.CalendarResponseDto.serializer())?.let {
-        CachedResult(it.data, true, it.updatedAtEpochMs)
-    }
     suspend fun meals(week: String) = read("meals_$week", MealsResponseDto.serializer()) { api.requireApi().getMeals(week) }
     suspend fun shoppingLists() = mutation { api.requireApi().getShoppingLists().data }
     fun cachedMeals(week: String): CachedResult<MealsResponseDto>? = cache.read("meals_$week", MealsResponseDto.serializer())?.let { CachedResult(it.data, true, it.updatedAtEpochMs) }
-    suspend fun recipes() = read("recipes", RecipesResponseDto.serializer()) { api.requireApi().getRecipes() }
-    fun cachedRecipes(): CachedResult<RecipesResponseDto>? = cache.read("recipes", RecipesResponseDto.serializer())?.let { CachedResult(it.data, true, it.updatedAtEpochMs) }
-
     suspend fun createNote(body: kotlinx.serialization.json.JsonObject) = mutation { api.requireApi().createNote(UUID.randomUUID().toString(), body) }
     suspend fun updateNote(id: Int, body: kotlinx.serialization.json.JsonObject) = mutation { api.requireApi().updateNote(id, body) }
     suspend fun deleteNote(id: Int) = checkedMutation { api.requireApi().deleteNote(id) }
