@@ -12,6 +12,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +39,7 @@ fun TaskFormDialog(
     initialPriority: String = "none",
     initialCategory: String = "misc",
     initialAssignedTo: Int? = null,
+    initialRecurrenceRule: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (
         title: String,
@@ -43,7 +47,8 @@ fun TaskFormDialog(
         dueDate: String?,
         priority: String,
         category: String,
-        assignedTo: Int?
+        assignedTo: Int?,
+        recurrenceRule: String?
     ) -> Unit
 ) {
     var title by remember { mutableStateOf(initialTitle) }
@@ -52,6 +57,9 @@ fun TaskFormDialog(
     var priority by remember { mutableStateOf(initialPriority) }
     var category by remember { mutableStateOf(initialCategory) }
     var assignedTo by remember { mutableStateOf(initialAssignedTo) }
+    var recurrenceRule by remember { mutableStateOf(initialRecurrenceRule.orEmpty()) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val datePickerState = rememberDatePickerState()
 
     var priorityExpanded by remember { mutableStateOf(false) }
     var categoryExpanded by remember { mutableStateOf(false) }
@@ -90,6 +98,15 @@ fun TaskFormDialog(
                     onValueChange = { dueDate = it },
                     label = { Text("Due date (YYYY-MM-DD)") },
                     placeholder = { Text("2026-12-31") },
+                    readOnly = true,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true }
+                )
+                OutlinedTextField(
+                    value = recurrenceRule,
+                    onValueChange = { recurrenceRule = it },
+                    label = { Text("Repeat · RRULE (e.g. FREQ=WEEKLY)") },
+                    supportingText = { Text("FREQ=DAILY, WEEKLY, MONTHLY or YEARLY") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -195,7 +212,8 @@ fun TaskFormDialog(
                         dueDate.ifBlank { null },
                         priority,
                         category,
-                        assignedTo
+                        assignedTo,
+                        recurrenceRule.ifBlank { null }
                     )
                 }
             ) {
@@ -206,4 +224,14 @@ fun TaskFormDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+    if (showDatePicker) DatePickerDialog(
+        onDismissRequest = { showDatePicker = false },
+        confirmButton = { TextButton(onClick = {
+            datePickerState.selectedDateMillis?.let { millis ->
+                dueDate = java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
+            }
+            showDatePicker = false
+        }) { Text("Set date") } },
+        dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+    ) { DatePicker(state = datePickerState) }
 }

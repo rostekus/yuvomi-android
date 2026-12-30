@@ -18,6 +18,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.Switch
+import androidx.compose.material3.ListItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,6 +33,15 @@ import dev.rostekus.yuvomi.data.repo.AuthRepository
 import dev.rostekus.yuvomi.data.store.SecretStore
 import dev.rostekus.yuvomi.data.store.SettingsStore
 import dev.rostekus.yuvomi.ui.setup.CustomHeadersEditor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import dev.rostekus.yuvomi.notify.scheduleReminderSync
+import dev.rostekus.yuvomi.notify.clearReminderWork
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -42,7 +53,16 @@ fun SettingsScreen(
     onChangeServer: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val settings by settingsStore.state.collectAsState()
+    var remindersEnabled by remember {
+        mutableStateOf(context.getSharedPreferences("preferences", 0).getBoolean("reminders_enabled", true))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        remindersEnabled = granted
+        context.getSharedPreferences("preferences", 0).edit().putBoolean("reminders_enabled", granted).apply()
+        if (granted) scheduleReminderSync(context) else clearReminderWork(context)
+    }
     var headers by remember { mutableStateOf(secretStore.getCustomHeaders()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
@@ -75,6 +95,25 @@ fun SettingsScreen(
                 text = "Server: ${settings.serverUrl.orEmpty()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            ListItem(
+                headlineContent = { Text("Reminders") },
+                supportingContent = { Text("Sync upcoming reminders and show local notifications") },
+                trailingContent = {
+                    Switch(
+                        checked = remindersEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                remindersEnabled = enabled
+                                context.getSharedPreferences("preferences", 0).edit().putBoolean("reminders_enabled", enabled).apply()
+                                if (enabled) scheduleReminderSync(context) else clearReminderWork(context)
+                            }
+                        }
+                    )
+                }
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -169,6 +208,7 @@ fun SettingsScreen(
                     scope.launch {
                         isBusy = true
                         authRepository.signOut()
+                        clearReminderWork(context)
                         isBusy = false
                     }
                 },

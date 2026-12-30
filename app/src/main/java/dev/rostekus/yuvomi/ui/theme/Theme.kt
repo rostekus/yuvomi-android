@@ -1,34 +1,44 @@
 package dev.rostekus.yuvomi.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0F766E),
+    primary = Color(0xFF6C3AED),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFCCFBF1),
-    onPrimaryContainer = Color(0xFF134E4A),
-    secondary = Color(0xFF475569),
+    primaryContainer = Color(0xFFE7DDFD),
+    onPrimaryContainer = Color(0xFF321477),
+    secondary = Color(0xFF625B71),
     onSecondary = Color.White,
-    surface = Color(0xFFFAFAFA),
-    background = Color(0xFFFAFAFA)
+    background = Color(0xFFF5F3ED),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFEDEAE3),
+    outline = Color(0xFFE4E0D7),
+    onSurface = Color(0xFF1D1B17),
+    onSurfaceVariant = Color(0xFF63615B),
+    error = Color(0xFFD70015)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF5EEAD4),
-    onPrimary = Color(0xFF042F2E),
-    primaryContainer = Color(0xFF115E59),
-    onPrimaryContainer = Color(0xFFCCFBF1),
-    secondary = Color(0xFF94A3B8),
-    onSecondary = Color(0xFF0F172A)
+    primary = Color(0xFFA78BFA),
+    onPrimary = Color(0xFF241A45),
+    primaryContainer = Color(0xFF38266B),
+    onPrimaryContainer = Color(0xFFE7DDFD),
+    secondary = Color(0xFFB4AEA5),
+    onSecondary = Color(0xFF191816),
+    background = Color(0xFF191816),
+    surface = Color(0xFF2B2825),
+    surfaceVariant = Color(0xFF37332E),
+    outline = Color(0xFF47423B),
+    onSurface = Color(0xFFF5F3ED),
+    onSurfaceVariant = Color(0xFFB4AEA5)
 )
 
 @Composable
@@ -36,17 +46,18 @@ fun YuvomiTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val context = LocalContext.current
-    val colorScheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColors
-        else -> LightColors
-    }
+    val colorScheme = if (darkTheme) DarkColors else LightColors
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = Typography(),
+        shapes = Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp)
+        ),
         content = content
     )
 }

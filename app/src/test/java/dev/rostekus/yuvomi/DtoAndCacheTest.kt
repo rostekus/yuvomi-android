@@ -1,6 +1,10 @@
 package dev.rostekus.yuvomi
 
 import dev.rostekus.yuvomi.data.net.ApiClient
+import dev.rostekus.yuvomi.data.net.CalendarResponseDto
+import dev.rostekus.yuvomi.data.net.MealsResponseDto
+import dev.rostekus.yuvomi.data.net.NotesResponseDto
+import dev.rostekus.yuvomi.data.net.RecipesResponseDto
 import dev.rostekus.yuvomi.data.net.ShoppingItemsResponseDto
 import dev.rostekus.yuvomi.data.net.ShoppingListsResponseDto
 import dev.rostekus.yuvomi.data.net.TaskDetailResponseDto
@@ -21,6 +25,20 @@ import java.nio.file.Files
 class DtoAndCacheTest {
 
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+    @Test
+    fun `new family module DTOs tolerate unknown fields`() {
+        val dashboard = json.decodeFromString<dev.rostekus.yuvomi.data.net.DashboardResponseDto>("""{"openTaskCount":3,"urgentTasks":[],"todayMeals":[],"server_new":true}""")
+        assertEquals(3, dashboard.openTaskCount)
+        val notes = json.decodeFromString<NotesResponseDto>("""{"data":[{"id":1,"content":"Hello","color":"#eeeeee","pinned":0,"categories":[],"new_field":1}]}""")
+        assertEquals("Hello", notes.data.single().content)
+        val calendar = json.decodeFromString<CalendarResponseDto>("""{"data":[{"id":1,"title":"Dentist","start_datetime":"2026-01-01","new_field":true}],"from":"2026-01-01","to":"2026-01-31"}""")
+        assertEquals("Dentist", calendar.data.single().title)
+        val meals = json.decodeFromString<MealsResponseDto>("""{"data":[{"id":1,"date":"2026-01-01","meal_type":"dinner","title":"Soup","ingredients":[]}]}""")
+        assertEquals("Soup", meals.data.single().title)
+        val recipes = json.decodeFromString<RecipesResponseDto>("""{"data":[{"id":1,"title":"Bread","ingredients":[],"meal_types":[],"source":"native"}]}""")
+        assertEquals("Bread", recipes.data.single().title)
+    }
 
     @Test
     fun `shopping and task DTOs parse with unknown fields`() {

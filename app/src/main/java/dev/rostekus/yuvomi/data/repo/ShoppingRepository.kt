@@ -8,6 +8,8 @@ import dev.rostekus.yuvomi.data.net.ShoppingItemDto
 import dev.rostekus.yuvomi.data.net.ShoppingItemsResponseDto
 import dev.rostekus.yuvomi.data.net.ShoppingListSummaryDto
 import dev.rostekus.yuvomi.data.net.ShoppingListsResponseDto
+import dev.rostekus.yuvomi.data.net.ShoppingSuggestionDto
+import dev.rostekus.yuvomi.data.net.ShoppingCategoryDto
 import dev.rostekus.yuvomi.data.net.isCloudflareBlocked
 import dev.rostekus.yuvomi.data.store.JsonCache
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +147,37 @@ class ShoppingRepository(
         } catch (t: Throwable) {
             Result.failure(ErrorMapper.fromThrowable(t))
         }
+    }
+
+    suspend fun suggestions(query: String): Result<List<ShoppingSuggestionDto>> = withContext(Dispatchers.IO) {
+        try { Result.success(apiClient.requireApi().getShoppingSuggestions(query).data) }
+        catch (t: Throwable) { Result.failure(ErrorMapper.fromThrowable(t)) }
+    }
+
+    suspend fun categories(): Result<List<ShoppingCategoryDto>> = withContext(Dispatchers.IO) {
+        try { Result.success(apiClient.requireApi().getShoppingCategories().data) }
+        catch (t: Throwable) { Result.failure(ErrorMapper.fromThrowable(t)) }
+    }
+
+    suspend fun createList(name: String): Result<Unit> = listMutation {
+        apiClient.requireApi().createShoppingList(UUID.randomUUID().toString(), buildJsonObject { put("name", name.trim()) })
+    }
+
+    suspend fun renameList(id: Int, name: String): Result<Unit> = listMutation {
+        apiClient.requireApi().renameShoppingList(id, buildJsonObject { put("name", name.trim()) })
+    }
+
+    suspend fun deleteList(id: Int): Result<Unit> = listMutation { apiClient.requireApi().deleteShoppingList(id) }
+
+    private suspend fun listMutation(block: suspend () -> retrofit2.Response<okhttp3.ResponseBody>): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val response = block()
+            when {
+                response.isCloudflareBlocked() -> Result.failure(AppError.CloudflareBlocked())
+                response.isSuccessful -> Result.success(Unit)
+                else -> Result.failure(ErrorMapper.fromResponse(response))
+            }
+        } catch (t: Throwable) { Result.failure(ErrorMapper.fromThrowable(t)) }
     }
 
     companion object {

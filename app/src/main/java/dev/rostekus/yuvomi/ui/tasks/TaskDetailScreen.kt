@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,11 +60,15 @@ fun TaskDetailScreen(
     var updatedAt by remember { mutableStateOf<Long?>(null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var comments by remember { mutableStateOf<List<dev.rostekus.yuvomi.data.net.TaskCommentDto>>(emptyList()) }
+    var commentDraft by remember { mutableStateOf("") }
+    var subtaskDraft by remember { mutableStateOf("") }
 
     fun refresh() {
         scope.launch {
             isLoading = true
             taskRepository.refreshOptions().onSuccess { options = it.data }
+            taskRepository.comments(taskId).onSuccess { comments = it }
             taskRepository.refreshTaskDetail(taskId)
                 .onSuccess { res ->
                     task = res.data
@@ -178,12 +183,48 @@ fun TaskDetailScreen(
                             style = MaterialTheme.typography.titleSmall
                         )
                         current.subtasks.forEach { sub ->
-                            val prefix = if (sub.status == "done") "[x]" else "[ ]"
-                            Text(
-                                text = "$prefix ${sub.title}",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = sub.status == "done",
+                                    enabled = !isOffline,
+                                    onCheckedChange = { checked ->
+                                        scope.launch {
+                                            taskRepository.updateTaskStatus(sub.id, if (checked) "done" else "open")
+                                                .onSuccess { refresh() }
+                                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Unable to update step") }
+                                        }
+                                    }
+                                )
+                                Text(sub.title)
+                            }
                         }
+                    }
+
+                    if (!isOffline) Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(subtaskDraft, { subtaskDraft = it }, label = { Text("Add a step") }, modifier = Modifier.weight(1f), singleLine = true)
+                        TextButton(enabled = subtaskDraft.isNotBlank(), onClick = {
+                            val draft = subtaskDraft
+                            subtaskDraft = ""
+                            scope.launch { taskRepository.addSubtask(current.id, draft).onSuccess { refresh() }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Unable to add step") } }
+                        }) { Text("Add") }
+                    }
+
+                    Text("Comments", style = MaterialTheme.typography.titleMedium)
+                    comments.forEach { comment ->
+                        androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(comment.authorName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Text(comment.comment)
+                            }
+                        }
+                    }
+                    if (!isOffline) Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(commentDraft, { commentDraft = it }, label = { Text("Write a comment") }, modifier = Modifier.weight(1f))
+                        TextButton(enabled = commentDraft.isNotBlank(), onClick = {
+                            val draft = commentDraft
+                            commentDraft = ""
+                            scope.launch { taskRepository.addComment(current.id, draft).onSuccess { refresh() }.onFailure { snackbarHostState.showSnackbar(it.message ?: "Unable to comment") } }
+                        }) { Text("Send") }
                     }
 
                     Row(
@@ -235,19 +276,22 @@ fun TaskDetailScreen(
             initialPriority = currentTask.priority,
             initialCategory = currentTask.category,
             initialAssignedTo = currentTask.assignedTo,
+            initialRecurrenceRule = currentTask.recurrenceRule,
             onDismiss = { showEditDialog = false },
-            onConfirm = { title, desc, due, priority, category, assignedTo ->
+            onConfirm = { title, desc, due, priority, category, assignedTo, recurrenceRule ->
                 showEditDialog = false
                 scope.launch {
-                    taskRepository.updateTaskDiff(
+                    (if (recurrenceRule != currentTask.recurrenceRule) taskRepository.updateTaskRecurrence(currentTask, recurrenceRule)
+                    else taskRepository.updateTaskDiff(
                         original = currentTask,
                         title = title,
                         description = desc,
                         dueDate = due,
                         priority = priority,
                         category = category,
-                        assignedTo = assignedTo
-                    ).onSuccess {
+                        assignedTo = assignedTo,
+                        recurrenceRule = recurrenceRule
+                    )).onSuccess {
                         refresh()
                     }.onFailure { err ->
                         snackbarHostState.showSnackbar(err.message ?: "Failed to update task")

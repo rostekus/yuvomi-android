@@ -20,7 +20,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -32,6 +31,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -71,6 +71,7 @@ fun ShoppingItemsScreen(
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<ShoppingItemDto?>(null) }
+    var pendingSuggestions by remember { mutableStateOf<List<dev.rostekus.yuvomi.data.net.ShoppingSuggestionDto>>(emptyList()) }
 
     fun refresh() {
         scope.launch {
@@ -275,7 +276,19 @@ fun ShoppingItemsScreen(
                         .onSuccess { refresh() }
                         .onFailure { err ->
                             snackbarHostState.showSnackbar(err.message ?: "Failed to add item")
-                        }
+                    }
+                }
+            },
+            onSearch = { query -> scope.launch {
+                kotlinx.coroutines.delay(220)
+                shoppingRepository.suggestions(query).onSuccess { pendingSuggestions = it }
+            } },
+            suggestions = pendingSuggestions,
+            onChooseSuggestion = { suggestion ->
+                scope.launch {
+                    shoppingRepository.addItem(listId, suggestion.name, suggestion.quantity, suggestion.category)
+                        .onSuccess { showAddDialog = false; refresh() }
+                        .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Failed to add item") }
                 }
             }
         )
@@ -292,7 +305,7 @@ fun ShoppingItemsScreen(
                         .onSuccess { refresh() }
                         .onFailure { err ->
                             snackbarHostState.showSnackbar(err.message ?: "Failed to update item")
-                        }
+                    }
                 }
             }
         )
@@ -304,7 +317,10 @@ fun ShoppingItemsScreen(
 private fun AddShoppingItemDialog(
     categories: List<ShoppingCategoryDto>,
     onDismiss: () -> Unit,
-    onAdd: (name: String, quantity: String?, category: String?) -> Unit
+    onAdd: (name: String, quantity: String?, category: String?) -> Unit,
+    onSearch: (String) -> Unit,
+    suggestions: List<dev.rostekus.yuvomi.data.net.ShoppingSuggestionDto>,
+    onChooseSuggestion: (dev.rostekus.yuvomi.data.net.ShoppingSuggestionDto) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("") }
@@ -318,11 +334,15 @@ private fun AddShoppingItemDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it; onSearch(it) },
                     label = { Text("Item name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                suggestions.filter { it.name.startsWith(name, ignoreCase = true) && it.name != name }
+                    .take(5).forEach { suggestion ->
+                        TextButton(onClick = { onChooseSuggestion(suggestion) }) { Text(suggestion.name) }
+                    }
                 OutlinedTextField(
                     value = quantity,
                     onValueChange = { quantity = it },

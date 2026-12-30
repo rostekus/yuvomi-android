@@ -237,17 +237,19 @@ fun TasksScreen(
             confirmLabel = "Create",
             options = options,
             onDismiss = { showCreateDialog = false },
-            onConfirm = { title, desc, due, priority, category, assignedTo ->
+            onConfirm = { title, desc, due, priority, category, assignedTo, recurrenceRule ->
                 showCreateDialog = false
                 scope.launch {
-                    taskRepository.createTask(
+                    (if (recurrenceRule != null) taskRepository.createRecurringTask(
+                        title, desc, due, priority, category, assignedTo, recurrenceRule, fromCompletion = false
+                    ) else taskRepository.createTask(
                         title = title,
                         description = desc,
                         dueDate = due,
                         priority = priority,
                         category = category,
                         assignedTo = assignedTo
-                    ).onSuccess {
+                    )).onSuccess {
                         refresh()
                     }.onFailure { err ->
                         snackbarHostState.showSnackbar(err.message ?: "Failed to create task")

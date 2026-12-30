@@ -3,6 +3,7 @@ package dev.rostekus.yuvomi
 import android.app.Application
 import dev.rostekus.yuvomi.data.net.ApiClient
 import dev.rostekus.yuvomi.data.repo.AuthRepository
+import dev.rostekus.yuvomi.data.repo.FamilyRepository
 import dev.rostekus.yuvomi.data.repo.ShoppingRepository
 import dev.rostekus.yuvomi.data.repo.TaskRepository
 import dev.rostekus.yuvomi.data.store.AndroidKeystoreSecretStore
@@ -10,6 +11,8 @@ import dev.rostekus.yuvomi.data.store.JsonCache
 import dev.rostekus.yuvomi.data.store.SecretStore
 import dev.rostekus.yuvomi.data.store.SettingsStore
 import java.io.File
+import dev.rostekus.yuvomi.notify.scheduleReminderSync
+import dev.rostekus.yuvomi.notify.clearReminderWork
 
 class YuvomiApp : Application() {
     lateinit var settingsStore: SettingsStore
@@ -26,6 +29,8 @@ class YuvomiApp : Application() {
         private set
     lateinit var taskRepository: TaskRepository
         private set
+    lateinit var familyRepository: FamilyRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -38,11 +43,16 @@ class YuvomiApp : Application() {
             originProvider = { settingsStore.currentServerUrl() },
             headersProvider = { secretStore.getCustomHeaders() },
             tokenProvider = { secretStore.getDeviceCredential() },
-            onUnauthorized = { authRepoRef.handleUnauthorized() }
+            onUnauthorized = {
+                authRepoRef.handleUnauthorized()
+                clearReminderWork(this)
+            }
         )
         authRepoRef = AuthRepository(apiClient, settingsStore, secretStore, jsonCache)
         authRepository = authRepoRef
         shoppingRepository = ShoppingRepository(apiClient, jsonCache)
         taskRepository = TaskRepository(apiClient, jsonCache)
+        familyRepository = FamilyRepository(apiClient, jsonCache)
+        scheduleReminderSync(this)
     }
 }
