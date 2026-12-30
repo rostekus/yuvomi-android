@@ -24,12 +24,16 @@ import java.util.UUID
 
 class TaskRepository(
     private val apiClient: ApiClient,
-    private val jsonCache: JsonCache
+    private val jsonCache: JsonCache,
+    private val offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue? = null
 ) {
+    private val q get() = offlineQueue
+    private fun pending(statuses: List<String>?, tasks: List<TaskListItemDto>) = q?.overlayTasks(statuses, tasks) ?: tasks
+
     fun getCachedTasks(assignedTo: Int?, statuses: List<String>?): CachedResult<List<TaskListItemDto>>? {
         val cached = jsonCache.read(tasksCacheKey(assignedTo, statuses), TaskListResponseDto.serializer())
             ?: return null
-        return CachedResult(cached.data.data, isOffline = false, updatedAtEpochMs = cached.updatedAtEpochMs)
+        return CachedResult(pending(statuses, cached.data.data), isOffline = false, updatedAtEpochMs = cached.updatedAtEpochMs)
     }
 
     suspend fun refreshTasks(
@@ -38,6 +42,7 @@ class TaskRepository(
     ): Result<CachedResult<List<TaskListItemDto>>> = withContext(Dispatchers.IO) {
         val key = tasksCacheKey(assignedTo, statuses)
         try {
+            q?.takeIf { it.hasPending() }?.flush()
             val response = apiClient.requireApi().getTasks(assignedTo = assignedTo, statuses = statuses)
             val now = System.currentTimeMillis()
             jsonCache.write(key, TaskListResponseDto.serializer(), response, now)
@@ -51,14 +56,14 @@ class TaskRepository(
                 )
                 jsonCache.write(detailCacheKey(task.id), TaskDetailResponseDto.serializer(), TaskDetailResponseDto(detail), now)
             }
-            Result.success(CachedResult(response.data, isOffline = false, updatedAtEpochMs = now))
+            Result.success(CachedResult(pending(statuses, response.data), isOffline = false, updatedAtEpochMs = now))
         } catch (t: Throwable) {
             val mapped = ErrorMapper.fromThrowable(t)
             if (mapped is AppError.Offline) {
                 val cached = jsonCache.read(key, TaskListResponseDto.serializer())
                 if (cached != null) {
                     return@withContext Result.success(
-                        CachedResult(cached.data.data, isOffline = true, updatedAtEpochMs = cached.updatedAtEpochMs)
+                        CachedResult(pending(statuses, cached.data.data), isOffline = true, updatedAtEpochMs = cached.updatedAtEpochMs)
                     )
                 }
             }
@@ -147,7 +152,11 @@ class TaskRepository(
             if (!response.isSuccessful) return@withContext Result.failure(ErrorMapper.fromResponse(response))
             Result.success(Unit)
         } catch (t: Throwable) {
-            Result.failure(ErrorMapper.fromThrowable(t))
+            val mapped = ErrorMapper.fromThrowable(t)
+            if (mapped is AppError.Offline && q != null) {
+                q!!.enqueueTaskCreate(title.trim(), description?.trim()?.takeIf { it.isNotEmpty() }, dueDate?.trim()?.takeIf { it.isNotEmpty() }, priority.takeIf { it.isNotBlank() }, category?.takeIf { it.isNotBlank() }, assignedTo)
+                Result.success(Unit)
+            } else Result.failure(mapped)
         }
     }
 
@@ -200,22 +209,26 @@ class TaskRepository(
     }
 
     suspend fun updateTaskStatus(id: Int, status: String): Result<TaskStatusResultDto> = withContext(Dispatchers.IO) {
+        if (id < 0) return@withContext Result.failure(AppError.Server(0, null, "Still syncing this task. Try again in a moment."))
         try {
             val response = apiClient.requireApi().updateTaskStatus(id, TaskStatusRequestDto(status))
             Result.success(response.data)
         } catch (t: Throwable) {
-            Result.failure(ErrorMapper.fromThrowable(t))
+            val mapped = ErrorMapper.fromThrowable(t)
+            if (mapped is AppError.Offline && q != null) { q!!.enqueueTaskStatus(id, status); Result.success(TaskStatusResultDto(id, status)) } else Result.failure(mapped)
         }
     }
 
     suspend fun deleteTask(id: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        if (id < 0) { q?.enqueueTaskDelete(id); return@withContext Result.success(Unit) }
         try {
             val response = apiClient.requireApi().deleteTask(id)
             if (response.isCloudflareBlocked()) return@withContext Result.failure(AppError.CloudflareBlocked())
             if (!response.isSuccessful) return@withContext Result.failure(ErrorMapper.fromResponse(response))
             Result.success(Unit)
         } catch (t: Throwable) {
-            Result.failure(ErrorMapper.fromThrowable(t))
+            val mapped = ErrorMapper.fromThrowable(t)
+            if (mapped is AppError.Offline && q != null) { q!!.enqueueTaskDelete(id); Result.success(Unit) } else Result.failure(mapped)
         }
     }
 

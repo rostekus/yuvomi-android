@@ -1,6 +1,12 @@
 package dev.rostekus.yuvomi.ui.shopping
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import dev.rostekus.yuvomi.ui.common.SwipeAction
+import dev.rostekus.yuvomi.ui.common.SwipeRow
+import dev.rostekus.yuvomi.ui.theme.accents
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -151,7 +157,7 @@ fun ShoppingItemsScreen(
             )
         },
         floatingActionButton = {
-            if (acceptsNewItems == 1 && !isOffline) {
+            if (acceptsNewItems == 1) {
                 FloatingActionButton(onClick = { showAddDialog = true }) {
                     Icon(Icons.Default.Add, contentDescription = "Add item")
                 }
@@ -196,16 +202,34 @@ fun ShoppingItemsScreen(
                             }
                             items(categoryItems, key = { it.id }) { item ->
                                 val checked = item.isChecked == 1
+                                SwipeRow(
+                                    shape = androidx.compose.ui.graphics.RectangleShape,
+                                    startAction = SwipeAction(
+                                        if (checked) androidx.compose.material.icons.Icons.Default.Replay else androidx.compose.material.icons.Icons.Default.Check,
+                                        if (checked) "Uncheck" else "Check off", MaterialTheme.accents.tasks
+                                    ) {
+                                        scope.launch {
+                                            shoppingRepository.toggleChecked(item.id, !checked).onSuccess { refresh() }
+                                                .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Update failed") }
+                                        }
+                                    },
+                                    endAction = SwipeAction(androidx.compose.material.icons.Icons.Default.Delete, "Delete", MaterialTheme.colorScheme.error) {
+                                        scope.launch {
+                                            shoppingRepository.deleteItem(item.id).onSuccess { refresh() }
+                                                .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Delete failed") }
+                                        }
+                                    }
+                                ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.background)
                                         .clickable(enabled = !isOffline) { editingItem = item }
                                         .padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Checkbox(
                                         checked = checked,
-                                        enabled = !isOffline,
                                         onCheckedChange = { newChecked ->
                                             scope.launch {
                                                 shoppingRepository.toggleChecked(item.id, newChecked)
@@ -239,7 +263,7 @@ fun ShoppingItemsScreen(
                                             )
                                         }
                                     }
-                                    if (!isOffline) {
+                                    if (true) {
                                         IconButton(onClick = {
                                             scope.launch {
                                                 shoppingRepository.deleteItem(item.id)
@@ -256,6 +280,7 @@ fun ShoppingItemsScreen(
                                             )
                                         }
                                     }
+                                }
                                 }
                             }
                         }

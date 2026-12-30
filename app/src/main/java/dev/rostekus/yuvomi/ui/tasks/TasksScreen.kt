@@ -44,6 +44,12 @@ import dev.rostekus.yuvomi.data.net.TaskOptionsResponseDto
 import dev.rostekus.yuvomi.data.repo.TaskRepository
 import dev.rostekus.yuvomi.data.store.SettingsStore
 import dev.rostekus.yuvomi.ui.common.OfflineBanner
+import dev.rostekus.yuvomi.ui.common.SwipeAction
+import dev.rostekus.yuvomi.ui.common.SwipeRow
+import dev.rostekus.yuvomi.ui.theme.accents
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Replay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,6 +72,14 @@ fun TasksScreen(
     var isOffline by remember { mutableStateOf(false) }
     var updatedAt by remember { mutableStateOf<Long?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<TaskListItemDto?>(null) }
+    val launchAction by dev.rostekus.yuvomi.LaunchAction.pending.collectAsState()
+    LaunchedEffect(launchAction) {
+        if (launchAction == dev.rostekus.yuvomi.LaunchAction.NEW_TASK) {
+            showCreateDialog = true
+            dev.rostekus.yuvomi.LaunchAction.pending.value = null
+        }
+    }
 
     val assignedToFilter = if (mineOnly) settings.userId else null
     val statusFilter = if (showDone) listOf("done") else listOf("open", "in_progress")
@@ -104,7 +118,7 @@ fun TasksScreen(
     Scaffold(
         topBar = { TopAppBar(title = { Text("Tasks") }) },
         floatingActionButton = {
-            if (!isOffline) {
+            if (true) {
                 FloatingActionButton(onClick = { showCreateDialog = true }) {
                     Icon(Icons.Default.Add, contentDescription = "Create task")
                 }
@@ -170,6 +184,19 @@ fun TasksScreen(
                     ) {
                         items(tasks, key = { it.id }) { task ->
                             val isDone = task.status == "done"
+                            SwipeRow(
+                                startAction = SwipeAction(
+                                    if (isDone) Icons.Default.Replay else Icons.Default.Check,
+                                    if (isDone) "Reopen" else "Complete", MaterialTheme.accents.tasks
+                                ) {
+                                    scope.launch {
+                                        taskRepository.updateTaskStatus(task.id, if (isDone) "open" else "done")
+                                            .onSuccess { refresh() }
+                                            .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Failed to update task") }
+                                    }
+                                },
+                                endAction = SwipeAction(Icons.Default.Delete, "Delete", MaterialTheme.colorScheme.error) { pendingDelete = task }
+                            ) {
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -183,7 +210,6 @@ fun TasksScreen(
                                 ) {
                                     Checkbox(
                                         checked = isDone,
-                                        enabled = !isOffline,
                                         onCheckedChange = { checked ->
                                             val newStatus = if (checked) "done" else "open"
                                             scope.launch {
@@ -224,11 +250,28 @@ fun TasksScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingDelete?.let { task ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete task?") },
+            text = { Text(task.title) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                pendingDelete = null
+                scope.launch {
+                    taskRepository.deleteTask(task.id).onSuccess { refresh() }
+                        .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Failed to delete task") }
+                }
+            }) { Text("Delete") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
+        )
     }
 
     if (showCreateDialog) {

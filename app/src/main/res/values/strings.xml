@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Yuvomi</string>
+    <string name="shortcut_new_task">New task</string>
+    <string name="shortcut_new_task_long">Add a new task</string>
+    <string name="shortcut_shopping">Shopping</string>
+    <string name="shortcut_shopping_long">Open shopping lists</string>
+    <string name="shortcut_calendar">Calendar</string>
+    <string name="shortcut_calendar_long">Open the calendar</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_search_long">Search everything</string>
+    <string name="widget_today_description">Today\'s events and urgent tasks</string>
+    <string name="widget_shopping_description">Shopping list. Tap an item to check it off</string>
 </resources>

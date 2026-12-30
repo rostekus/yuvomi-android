@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -51,9 +52,16 @@ class MainActivity : ComponentActivity() {
         dev.rostekus.yuvomi.notify.refreshChangeSnapshotSilently(applicationContext)
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        LaunchAction.pending.value = intent.getStringExtra(LaunchAction.EXTRA)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) LaunchAction.pending.value = intent.getStringExtra(LaunchAction.EXTRA)
         val app = application as YuvomiApp
         setContent {
             YuvomiTheme {
@@ -77,6 +85,7 @@ private object Routes {
     const val MEALS = "meals"
     const val RECIPES = "recipes"
     const val NOTES = "notes"
+    const val SEARCH = "search"
 
     fun shoppingItems(listId: Int, listName: String, acceptsNew: Int): String =
         "shopping/$listId/${Uri.encode(listName)}/$acceptsNew"
@@ -98,6 +107,22 @@ private fun YuvomiRoot(app: YuvomiApp) {
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+
+    // Launcher shortcuts / widgets ask us to open a specific place.
+    val launchAction by LaunchAction.pending.collectAsState()
+    LaunchedEffect(launchAction, isLoggedIn) {
+        if (!isLoggedIn) return@LaunchedEffect
+        val route = when (launchAction) {
+            LaunchAction.NEW_TASK, LaunchAction.OPEN_TASKS -> Routes.TASKS
+            LaunchAction.OPEN_SHOPPING, LaunchAction.NEW_SHOPPING_ITEM -> Routes.SHOPPING
+            LaunchAction.OPEN_CALENDAR -> Routes.CALENDAR
+            LaunchAction.OPEN_SEARCH -> Routes.SEARCH
+            else -> null
+        } ?: return@LaunchedEffect
+        navController.navigate(route) { launchSingleTop = true }
+        // NEW_TASK is cleared by the tasks screen once it has opened the dialog.
+        if (launchAction != LaunchAction.NEW_TASK) LaunchAction.pending.value = null
+    }
 
     // If a 401 or sign-out clears the credential while inside the app, return to login.
     LaunchedEffect(isLoggedIn, settings.serverUrl) {
@@ -175,13 +200,16 @@ private fun YuvomiRoot(app: YuvomiApp) {
             }
         }
     ) { innerPadding ->
+        Column(Modifier.padding(innerPadding)) {
+        if (isLoggedIn) dev.rostekus.yuvomi.ui.common.SyncStatusBar(app.offlineQueue)
         NavHost(
             navController = navController,
             startDestination = startDestination,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.weight(1f)
         ) {
             composable(Routes.HOME) {
                 HomeScreen(app.familyRepository,
+                    onSearch = { navController.navigate(Routes.SEARCH) },
                     onCalendar = { navController.navigate(Routes.CALENDAR) },
                     onTasks = { navController.navigate(Routes.TASKS) },
                     onMeals = { navController.navigate(Routes.MEALS) },
@@ -192,11 +220,24 @@ private fun YuvomiRoot(app: YuvomiApp) {
             composable(Routes.MEALS) { MealsScreen(app.familyRepository, onRecipes = { navController.navigate(Routes.RECIPES) }) }
             composable(Routes.RECIPES) { RecipesScreen(app.familyRepository) }
             composable(Routes.NOTES) { NotesScreen(app.familyRepository) }
+            composable(Routes.SEARCH) {
+                dev.rostekus.yuvomi.ui.search.SearchScreen(
+                    taskRepository = app.taskRepository,
+                    shoppingRepository = app.shoppingRepository,
+                    familyRepository = app.familyRepository,
+                    onTask = { navController.navigate(Routes.taskDetail(it)) },
+                    onShoppingList = { navController.navigate(Routes.shoppingItems(it.id, it.name, it.acceptsNewItems)) },
+                    onNotes = { navController.navigate(Routes.NOTES) },
+                    onRecipes = { navController.navigate(Routes.RECIPES) },
+                    onCalendar = { navController.navigate(Routes.CALENDAR) }
+                )
+            }
             composable(Routes.MORE) { MoreScreen(
                 onMeals = { navController.navigate(Routes.MEALS) },
                 onRecipes = { navController.navigate(Routes.RECIPES) },
                 onNotes = { navController.navigate(Routes.NOTES) },
-                onSettings = { navController.navigate(Routes.SETTINGS) }
+                onSettings = { navController.navigate(Routes.SETTINGS) },
+                onSearch = { navController.navigate(Routes.SEARCH) }
             ) }
             composable(Routes.SETUP) {
                 SetupScreen(
@@ -293,6 +334,7 @@ private fun YuvomiRoot(app: YuvomiApp) {
                     }
                 )
             }
+        }
         }
     }
 }

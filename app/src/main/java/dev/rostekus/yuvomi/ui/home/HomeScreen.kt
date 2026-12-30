@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.ShoppingCart
 import dev.rostekus.yuvomi.ui.theme.accents
@@ -45,7 +46,7 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(repository: FamilyRepository, onCalendar: () -> Unit, onTasks: () -> Unit, onMeals: () -> Unit, onShopping: () -> Unit, onNotes: () -> Unit) {
+fun HomeScreen(repository: FamilyRepository, onSearch: () -> Unit = {}, onCalendar: () -> Unit, onTasks: () -> Unit, onMeals: () -> Unit, onShopping: () -> Unit, onNotes: () -> Unit) {
     val scope = rememberCoroutineScope()
     var dashboard by remember { mutableStateOf<dev.rostekus.yuvomi.data.net.DashboardResponseDto?>(null) }
     var offline by remember { mutableStateOf(false) }
@@ -61,7 +62,7 @@ fun HomeScreen(repository: FamilyRepository, onCalendar: () -> Unit, onTasks: ()
         refresh()
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text(when (java.time.LocalTime.now().hour) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }, style = MaterialTheme.typography.headlineSmall) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(when (java.time.LocalTime.now().hour) { in 5..11 -> "Good morning"; in 12..17 -> "Good afternoon"; else -> "Good evening" }, style = MaterialTheme.typography.headlineSmall) }, actions = { androidx.compose.material3.IconButton(onClick = onSearch) { androidx.compose.material3.Icon(Icons.Default.Search, "Search") } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (offline) OfflineBanner(updated)
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refresh, modifier = Modifier.fillMaxSize()) {

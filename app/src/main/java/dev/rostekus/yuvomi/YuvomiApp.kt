@@ -33,6 +33,8 @@ class YuvomiApp : Application() {
         private set
     lateinit var familyRepository: FamilyRepository
         private set
+    lateinit var offlineQueue: dev.rostekus.yuvomi.data.offline.OfflineQueue
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -53,10 +55,12 @@ class YuvomiApp : Application() {
         )
         authRepoRef = AuthRepository(apiClient, settingsStore, secretStore, jsonCache)
         authRepository = authRepoRef
-        shoppingRepository = ShoppingRepository(apiClient, jsonCache)
-        taskRepository = TaskRepository(apiClient, jsonCache)
+        offlineQueue = dev.rostekus.yuvomi.data.offline.OfflineQueue(this, apiClient, File(filesDir, "offline"))
+        shoppingRepository = ShoppingRepository(apiClient, jsonCache, offlineQueue)
+        taskRepository = TaskRepository(apiClient, jsonCache, offlineQueue)
         familyRepository = FamilyRepository(apiClient, jsonCache)
         scheduleReminderSync(this)
         scheduleChangeWatch(this)
+        if (offlineQueue.hasPending()) offlineQueue.scheduleFlush()
     }
 }

@@ -101,6 +101,7 @@ class ChangeWatchWorker(context: Context, params: WorkerParameters) : CoroutineW
         prefs.edit().putString(KEY_SNAPSHOT, json.encodeToString(snapshotSerializer, newSnapshot)).apply()
 
         if (!silent && enabled && previous != null) notifyChanges(applicationContext, added, changed)
+        dev.rostekus.yuvomi.widget.updateAllWidgets(applicationContext)
         Result.success()
     }
 }

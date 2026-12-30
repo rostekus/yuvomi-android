@@ -37,7 +37,7 @@ fun OfflineBanner(updatedAtEpochMs: Long?) {
         ) {
             Icon(Icons.Default.CloudOff, contentDescription = null)
             Text(
-                text = "Offline — last updated $timeText. Edits disabled.",
+                text = "Offline — showing data saved $timeText. Task and shopping changes sync when you reconnect.",
                 style = MaterialTheme.typography.bodySmall
             )
         }

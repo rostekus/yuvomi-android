@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -26,8 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun MoreScreen(onMeals: () -> Unit, onRecipes: () -> Unit, onNotes: () -> Unit, onSettings: () -> Unit) {
+fun MoreScreen(onMeals: () -> Unit, onRecipes: () -> Unit, onNotes: () -> Unit, onSettings: () -> Unit, onSearch: () -> Unit) {
     val rows = listOf(
+        Triple("Search", Icons.Default.Search, onSearch),
         Triple("Meal plan", Icons.Default.Restaurant, onMeals),
         Triple("Recipes", Icons.Default.MenuBook, onRecipes),
         Triple("Notes", Icons.Default.NoteAlt, onNotes),
